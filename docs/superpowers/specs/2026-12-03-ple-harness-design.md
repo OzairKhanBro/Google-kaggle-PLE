@@ -66,10 +66,19 @@ serve.py ──► taskbridge.run(solve)
 | 0 Recon (≤3 min, no LLM) | — | exec/read | probe done | briefing.md: python/pip inventory, file tree by type+size, MCP catalog index, parsed deliverable paths, time budget |
 | 1 Plan (≤8%) | planner, fresh | read-only + view_image + mcp_find | model replies without tool | `plan.md`, `ledger.json` (every requirement: id, quote, source file+page, hard?, how to check) |
 | 2 Skeleton (≤ by 20%) | builder (same conversation continues into 3) | all | deliverable exists at exact path(s) | placeholder deliverable (zip/xlsx/docx/md/py/ifc) |
-| 3 Build (until 70% elapsed or builder says done) | builder | all | builder final reply, or time | deliverables + ledger statuses |
+| 3 Build (until 60% elapsed or builder says done; **rev 2026-12-03**: was 70%, which made a second Fix round unreachable) | builder | all | builder final reply, or time | deliverables + ledger statuses |
+| 3b LedgerRecompute (automatic, after every push, deterministic) | — | hpython | checks re-run | status flips fed back to the builder as a tool result |
 | 4 Verify (≤12%) | verifier, fresh context, sees instruction + briefing + ledger + deliverable listing, NOT the builder's chat | read-only + python (compute) + view_image | PASS or gap list | `gaps.md` |
-| 5 Fix (≤2 rounds, each only if ≥15% time left) | builder (continuing conversation) | all | gaps closed | — |
+| 5 Fix (≤2 rounds; a round starts only if time left ≥ max(15%, measured cost of the previous round) + finish margin) | builder (continuing conversation) | all | gaps closed | — |
 | 6 Finalize (last 300 s, deterministic) | — | exec | always | acceptance checks, kill stray processes, `done` with final_message |
+
+**Rev 2026-12-03.** The orchestrator is an explicit state graph (`orchestrator.GRAPH`: phase nodes, guard
+functions on edges, one env knob per edge) rather than a hand-written sequence, so ablation configs are
+edge toggles and figure 1 is generated from the graph. Recon classifies the task as
+`blind | world | geometry`; `world` tasks (deliverables are directory roots and MCP app state) use a
+snapshot-diff acceptance instead of the file gate; `geometry` tasks get a shorter Plan and longer Build.
+The topology stays sequential with one deterministic inner cycle (ledger recompute) and one bounded LLM
+outer cycle (Verify → Fix); no multi-agent, best-of-n or debate loops (cost axis, dev-set SD 0.3–1.8 pts).
 
 Hard rules enforced by the orchestrator, not by prompting:
 - Skeleton gate: if no deliverable at 25% elapsed, inject a directive turn that forbids other work.
@@ -93,8 +102,11 @@ Hard rules enforced by the orchestrator, not by prompting:
 | `edit_file(path, old, new, replace_all?)` | exact-match edit |
 | `view_image(path, page?, zoom_box?)` | renders PDF page/PNG/DXF to ≤1568 px PNG, returns as image content block; a `zoom_box` crops for callouts; disabled automatically if the gateway rejects images (probe at recon) |
 | `mcp_find(query)` / `mcp_call(tool, args)` | catalog search over world-task MCP servers; direct exposure only if catalog ≤ 40k chars |
-| `ledger(action, ...)` | add/update constraint rows; `status ∈ {open, met, violated, n/a}` with evidence string |
+| `ledger(action, ...)` | add/update constraint rows; `status ∈ {open, met, violated, n/a}` with evidence string. **Rev:** rows are `toolkit.engcalc.register.Requirement`, the single schema shared with the grader-facing register (id, requirement, kind, hard, source{file,page,clause}, required, provided, unit, check, status, evidence, deliverable) |
 | `note(text)` | durable scratchpad that survives compaction |
+| `doc_find(query)` **(rev)** | search the document graph; returns file, page, bbox, snippet |
+| `clause_find(topic)` **(rev)** | search the code-clause index generated from engcalc docstrings and playbooks; returns clause id, functions, playbooks |
+| `playbook(name)` | reads a playbook from the harness filesystem |
 
 ### 3.3 Two execution contexts: mirror-and-push (primary) and injection (fallback)
 
@@ -103,9 +115,17 @@ pandas, shapely, ifcopenshell 0.9, trimesh+fcl, pymupdf, pdfplumber, openpyxl, p
 PyNite, fluids, CoolProp, psychrolib, ...) but the task container has unknown packages and no network.
 So:
 
-- **Mirror**: at recon, if the task's input tree (files under `workdir` excluding MCP app code, ≤ 600 MB)
-  fits, it is pulled into `/tmp/ws/` in the harness container (tar via `exec` + base64 chunks, or
-  `read_file` per file). `hpython(code)` runs harness-side with the full stack and `cwd=/tmp/ws`.
+- **Mirror**: at recon, if the task's input tree (files under `workdir` excluding MCP app code, ≤ 400 MB;
+  **rev**: was 600, lowered for the 1 GiB writable limits) fits, it is pulled into `$HOME/ws/` in the
+  harness container: `tar | split -b 8M` task-side via `exec`, each chunk fetched with `read_file`
+  (≤ 10 MB) and deleted on both sides as it is streamed into extraction, so archive and tree never coexist
+  (exec output is capped at 100 KB, so chunks never travel through exec output). `hpython(code)` runs
+  harness-side with the full stack and `cwd=$HOME/ws`.
+- **Document graph (rev)**: built on the mirror at recon, deterministically (regex over pdf text, xlsx
+  sheets, DXF text, IFC storeys): file/page/sheet/table/callout/spec-section nodes, cross-reference
+  edges (sheet refs, clause ids, grid labels, equipment tags). A ≤ 4 KB index goes into the briefing;
+  `doc_find(query)` returns page + bounding box for `view_image(zoom_box)`. This is the semantic layer the
+  planner and verifier navigate instead of raw files.
 - **Push**: `push(path)` copies a file from `/tmp/ws/<rel>` to `<workdir>/<rel>` in the task container
   (`write_file`, chunked, ≤10 MB per call with `append`). Deliverables must be pushed; the acceptance gate
   checks the *task container*, not the mirror.
@@ -146,8 +166,19 @@ image's copy wins. Budget: ≤ 350 MB of wheels in `/opt/harness`, ≤ 120 MB sh
   (ifcopenshell.api: project/site/building/storey, walls, slabs, columns, beams, ducts, pipes, trays,
   sprinklers as proxies), IFC read/summary, AABB + mesh clash check (trimesh when available, AABB fallback),
   simple orthogonal router (A* on a voxel grid with keep-outs) for MEP tasks.
-- `register.py` — constraint register schema and exporters (xlsx + md) matching what graders look for:
-  id, requirement, source clause, value required, value provided, status, evidence.
+- `register.py` — the canonical `Requirement` schema (shared with the harness ledger) and exporters
+  (xlsx + md) matching what graders look for: id, requirement, source clause, value required, value
+  provided, status, evidence.
+- `scene.py` (rev) — declarative JSON scene spec (storeys, typed elements as boxes/paths/polygons, systems,
+  keep-outs, `satisfies` requirement ids) compiled deterministically to IFC4 with `ifcopenshell.validate`,
+  clash check and a requirement pset; `to_solution_py` emits the same as a self-contained script. The
+  model writes the spec, never raw ifcopenshell code (BIM-Edit / "Done Is Not Correct" failure mode).
+- `cad_graph.py`, `cad_render.py`, `dxf_ops.py` (rev) — IFC containment/system graph; plan-view and DXF
+  renders to PNG for `view_image` self-checks; DXF revision ops list compiled by ezdxf and re-diffed.
+- `energy.py` (rev) — EnergyPlus `.idf` parser/summary and output totals (pure text; no EnergyPlus).
+- `clauses.py` + `data/clauses.json` (rev) — clause index generated from docstrings and playbooks.
+- Weighting (rev): hidden tasks are 23 Mech / 18 Elec / 9 Civil / 6 Struct; `mechanical.py` and
+  `electrical.py` get the most depth; `structural.py` stays at the listed helpers.
 - `selfcheck.py` — deliverable acceptance: zip opens and lists members; xlsx opens, no `#REF!`, formulas
   evaluate; docx opens; ifc parses and has ≥1 storey; python script runs within N s.
 
@@ -191,7 +222,10 @@ Gemini-native route is not used (Chat Completions is sufficient and keeps one co
    `/tmp/stamp/checks/<id>.py`; status flips are reported to the builder.
 3. **Fresh-context LLM verifier** reads raw sources (not the builder's summary), checks (a) each hard
    constraint with evidence, (b) code clause correctness, (c) units, (d) scope (no unrequested changes),
-   (e) deliverable completeness vs. the instruction's list. Output: `PASS` or numbered gaps with file+line.
+   (e) deliverable completeness vs. the instruction's list. **Rev:** its input is the open/violated hard
+   requirement slice plus the document-graph index; its output is a forced `report_verdict(passed, gaps)`
+   tool call (JSON), not free text. For `world` tasks the deterministic gate is a snapshot diff under the
+   deliverable roots plus MCP write count and a non-empty `final_message`.
 4. **Final message** lists each deliverable, path, key numbers, and open caveats (rubric tasks read it).
 
 ## 5. Fair play
