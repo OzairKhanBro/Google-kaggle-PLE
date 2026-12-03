@@ -21,7 +21,12 @@ __all__ = ["TableLookupError", "SIZES", "normalize_size", "ampacity_table", "amb
            "transformer_fla", "transformer_fault_current", "STANDARD_OCPD_A", "standard_ocpd",
            "ocpd_for_conductor", "egc_size", "gec_size", "conduit_fill", "ConduitFillResult",
            "continuous_load_A", "motor_branch_conductor_A", "motor_feeder_conductor_A", "mv_ampacity",
-           "conductor_cost", "one_line_text"]
+           "conductor_cost", "one_line_text",
+           # re-exported from electrical_design (NEC 220/215/392/705, IEEE 1584/1547, C57.91)
+           "lighting_demand_VA", "receptacle_demand_VA", "kitchen_demand_VA", "panel_schedule", "feeder_ocpd",
+           "mv_cable_select", "arc_flash_incident_energy", "ppe_category_70E", "voltage_regulation_feeder",
+           "pv_interconnection_checks", "hosting_capacity_screen", "transformer_loading",
+           "conduit_and_tray_fill", "short_circuit_series"]
 
 #: NEC 240.6(A) standard ampere ratings of fuses and inverse-time breakers.
 STANDARD_OCPD_A: tuple[int, ...] = (15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 125, 150,
@@ -447,3 +452,12 @@ def one_line_text(nodes: list[tuple[str, str]], edges: list[tuple[str, str, str]
     for (a, b), lab in by_pair.items():
         lines.append(f"[{a}] --({lab})--> [{b}]")
     return "\n".join(lines)
+
+
+# ================================================================= design helpers (electrical_design.py)
+# Imported last so electrical_design can import the table helpers above without a circular-import failure.
+from .electrical_design import (arc_flash_incident_energy, conduit_and_tray_fill, feeder_ocpd,  # noqa: E402
+                                hosting_capacity_screen, kitchen_demand_VA, lighting_demand_VA,
+                                mv_cable_select, panel_schedule, ppe_category_70E,
+                                pv_interconnection_checks, receptacle_demand_VA, short_circuit_series,
+                                transformer_loading, voltage_regulation_feeder)
