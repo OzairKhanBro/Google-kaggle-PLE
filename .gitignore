@@ -1,0 +1,6 @@
+upstream/
+.rtk/
+__pycache__/
+.venv/
+*.pyc
+.env
