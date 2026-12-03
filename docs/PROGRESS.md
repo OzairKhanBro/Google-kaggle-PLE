@@ -21,9 +21,14 @@ Status key: [ ] todo, [~] in progress, [x] done
 - [x] A4 context compaction
 - [ ] A5 budget/ledger/state-graph orchestrator (+ B1b single Requirement schema)
 - [x] A6 recon/mirror/inject/vision probe
-- [ ] A7 acceptance gate + verifier + finalize
-- [ ] A8 kit check (build/smoke/mcp/cancel) passes locally
+- [~] A7 acceptance gate + verifier + finalize (incl. [rev] world acceptance, verdict tool)
+- [~] A5-rev state graph GRAPH, TaskKind, measured fix-round guard, B1b Requirement schema
+- [~] A6-rev streaming mirror at $HOME/ws + A6b document graph + doc_find
+- [~] Core code review (docs/reviews/2026-12-03-core-review.md)
+- [~] A8 kit check (build/smoke/mcp/cancel) passes locally with Ollama model
 - [x] B1 units/register/selfcheck  - [x] B2 docs_io  - [x] B3 cad  - [x] B4 structural  - [x] B5 geotech  - [x] B6 electrical  - [x] B7 mechanical+lcc  - [x] B8 playbooks
+- [~] B3b scene compiler/cad_graph/cad_render/dxf_ops  - [~] B6b electrical depth  - [~] B7a/B7b mechanical depth + energy.py  - [~] B8-rev taxonomy index + B9 clause index
+- [ ] C2-rev configs docgraph.env, full-1-fix-round.env  - [ ] C3-rev fig1 generated from orchestrator.GRAPH
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [ ] C1 local env (BLOCKERS needing the user: HF gate + HF_TOKEN, Gemini API key, optional Anthropic key for judge, OrbStack running)
