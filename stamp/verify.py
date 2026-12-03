@@ -1,0 +1,461 @@
+"""Verification (spec section 4): deterministic acceptance gate, world-mode snapshot
+gate, fresh-context LLM verifier, and the Finalize fixups.
+
+- `acceptance(session, ws, deliverables)`: every listed path, literally as written
+  (including the `/filesystem/filesystem/...` quirk), is probed in one `exec`
+  (directory: non-empty; file: `stat -c %s` > 0). Then by extension: `.zip` is
+  tested and listed in the task container, `.py` is byte-compiled there, and
+  `.xlsx/.docx/.ifc/.pdf/.dxf/.md/.csv/.json/.txt` are pulled harness-side and
+  checked with `toolkit.engcalc.selfcheck.check`. Never raises.
+- `snapshot(session, roots)` / `world_acceptance(session, briefing, before)`:
+  one `find -printf` over the deliverable roots; passes when a file under a root
+  changed (or an MCP write happened) and `session.final_message` is non-empty
+  and names each root that changed.
+- `verifier(agent, briefing, ledger, deliverables, deadline)`: fresh history,
+  role `ro`, input is `ledger.open_hard()` (open or violated hard rows) plus the
+  briefing and the acceptance listing; the model ends with a `report_verdict`
+  tool call, with `PASS`/`GAPS` text parsing as the fallback.
+- `finalize(session, ws, deliverables)`: builds a missing `.zip` deliverable
+  from the files in its directory (or `output/`); never touches `final_message`.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import posixpath
+import re
+import tempfile
+import time
+from typing import Any
+
+from stamp import taskbridge
+from stamp.context import History
+from stamp.tools import ToolResult, sq
+
+STAT_MARK = "__STAMP_STAT__"
+READ_LIMIT = 10_000_000  # one `read_file` returns at most this many bytes
+MAX_CHANGED = 50
+CONTAINER_EXT = {".zip", ".py"}
+PULL_EXT = {".xlsx", ".docx", ".ifc", ".pdf", ".dxf", ".md", ".csv", ".json", ".txt"}
+
+ZIP_CHECK = ("python3 -c \"import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip()); "
+             "print('\\n'.join(z.namelist()))\" {path}")
+ZIP_BUILD = (
+    "python3 -c \"import os,sys,zipfile; d,out=sys.argv[1],os.path.abspath(sys.argv[2]); "
+    "fs=[os.path.join(r,f) for r,_,n in os.walk(d) for f in n if os.path.abspath(os.path.join(r,f))!=out]; "
+    "sys.exit(3) if not fs else None; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); "
+    "[z.write(f,os.path.relpath(f,d)) for f in fs]; z.close(); print(len(fs))\" {dir} {zip}")
+
+VERDICT_INSTRUCTION = """
+## How to report
+When you have finished checking, call the `report_verdict` tool exactly once: `passed=true` with an empty
+`gaps` list when everything holds, otherwise `passed=false` with one string per gap ("file (line/cell/page):
+what is wrong; what would fix it"), hard-constraint violations first. If you cannot call tools, reply with
+`PASS` or `GAPS` on the first line as described above."""
+
+REPORT_VERDICT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "report_verdict",
+        "description": "Record the verification verdict. Call once, at the end.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "passed": {"type": "boolean", "description": "true only when every check holds"},
+                "gaps": {"type": "array", "items": {"type": "string"},
+                         "description": "one entry per gap: file (line/cell/page), problem, fix"},
+            },
+            "required": ["passed", "gaps"],
+        },
+    },
+}
+
+
+@dataclasses.dataclass
+class Report:
+  """Acceptance result: `items` are `(path, status, detail)` with status `ok` or a failure word."""
+
+  ok: bool
+  items: list[tuple[str, str, str]]
+  members: dict[str, list[str]] = dataclasses.field(default_factory=dict)  # zip path -> member names
+
+  def listing_md(self) -> str:
+    lines = []
+    for path, status, detail in self.items:
+      lines.append(f"- {path}: {status}" + (f" ({detail})" if detail else ""))
+      for name in self.members.get(path, [])[:200]:
+        lines.append(f"    - {name}")
+    return "\n".join(lines) if lines else "- (none)"
+
+
+@dataclasses.dataclass
+class Gaps:
+  passed: bool
+  items: list[str]
+
+
+# --- deterministic acceptance ----------------------------------------------------------------------
+
+
+async def acceptance(session: Any, ws: Any, deliverables: list[str], cfg: Any = None) -> Report:
+  """Checks every listed path literally; never raises (failures become `error:` details)."""
+  paths = list(deliverables)
+  if not paths:
+    return Report(True, [])
+  workdir = str(getattr(session, "workdir", "") or "/")
+  try:
+    probes = await _probe(session, [_abs(p, workdir) for p in paths])
+  except taskbridge.Cancelled:
+    raise
+  except Exception as exc:  # pylint: disable=broad-except
+    detail = f"error: probe failed: {type(exc).__name__}: {str(exc)[:200]}"
+    return Report(False, [(p, "error", detail) for p in paths])
+  items: list[tuple[str, str, str]] = []
+  members: dict[str, list[str]] = {}
+  for n, path in enumerate(paths):
+    kind, size = probes.get(n, ("error", 0))
+    full = _abs(path, workdir)
+    try:
+      status, detail = await _check_one(session, ws, path, full, kind, size, members)
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      status, detail = "error", f"error: {type(exc).__name__}: {str(exc)[:200]}"
+    items.append((path, status, detail))
+  return Report(all(s == "ok" for _, s, _ in items), items, members)
+
+
+async def _probe(session: Any, fulls: list[str]) -> dict[int, tuple[str, int]]:
+  """One exec: `<index> dir <n>|file <bytes>|missing` per path."""
+  parts = [f": {STAT_MARK}"]
+  for n, full in enumerate(fulls):
+    q = sq(full)
+    parts.append(
+        f"if [ -d {q} ]; then echo \"{n} dir $(find {q} -mindepth 1 -type f 2>/dev/null | head -1 | wc -l)\"; "
+        f"elif [ -f {q} ]; then echo \"{n} file $(stat -c %s {q} 2>/dev/null || wc -c < {q})\"; "
+        f"else echo \"{n} missing\"; fi")
+  result = await session.exec("; ".join(parts), timeout_sec=60)
+  out: dict[int, tuple[str, int]] = {}
+  for line in str(result.get("output") or "").splitlines():
+    m = re.match(r"\s*(\d+)\s+(dir|file|missing)\s*(\d*)", line)
+    if m:
+      out[int(m.group(1))] = (m.group(2), int(m.group(3) or 0))
+  return out
+
+
+async def _check_one(session, ws, path, full, kind, size, members) -> tuple[str, str]:
+  if kind == "missing":
+    return "missing", ""
+  if kind == "error":
+    return "error", "error: not probed"
+  if kind == "dir" or path.endswith("/"):
+    return ("ok", "directory with files") if size > 0 else ("empty", "directory has no files")
+  if size <= 0:
+    return "empty", "0 bytes"
+  ext = posixpath.splitext(path)[1].lower()
+  if ext == ".zip":
+    return await _check_zip(session, path, full, members)
+  if ext == ".py":
+    return await _check_py(session, full)
+  if ext in PULL_EXT:
+    return await _check_pulled(session, ws, full, ext, size)
+  return "ok", f"{size} bytes"
+
+
+async def _check_zip(session, path, full, members) -> tuple[str, str]:
+  r = await session.exec(ZIP_CHECK.format(path=sq(full)), timeout_sec=120)
+  out = str(r.get("output") or "")
+  lines = [ln for ln in out.splitlines() if ln.strip()]
+  if int(r.get("exit_code") or 0) != 0 or not lines:
+    return "error", f"error: not a readable zip: {out.strip()[:200]}"
+  first, names = lines[0].strip(), [ln.strip() for ln in lines[1:]]
+  if first != "None":
+    return "error", f"error: corrupt member {first}"
+  members[path] = names
+  if not names:
+    return "empty", "zip has no members"
+  return "ok", f"{len(names)} members"
+
+
+async def _check_py(session, full) -> tuple[str, str]:
+  r = await session.exec(f"python3 -m py_compile {sq(full)}", timeout_sec=60)
+  if int(r.get("exit_code") or 0) != 0:
+    return "error", f"error: does not compile: {str(r.get('output') or '').strip()[-300:]}"
+  return "ok", "compiles"
+
+
+async def _check_pulled(session, ws, full, ext, size) -> tuple[str, str]:
+  from toolkit.engcalc import selfcheck  # local: heavy optional imports stay out of module load
+
+  local = None
+  if ws is not None and hasattr(ws, "pull") and hasattr(ws, "local"):
+    try:
+      note = await ws.pull(full)
+      if not str(note).startswith("error:"):
+        local = ws.local(full)
+    except taskbridge.Cancelled:
+      raise
+    except Exception:  # pylint: disable=broad-except
+      local = None
+  if local and os.path.isfile(local):
+    ok, detail = selfcheck.check(local)
+    return ("ok", detail) if ok else ("error", f"error: {detail}")
+  if size > READ_LIMIT:
+    return "ok", f"{size} bytes (too large for a harness-side check)"
+  data = await session.read_file(full)
+  with tempfile.TemporaryDirectory(prefix="stamp-accept-") as tmp:
+    copy = os.path.join(tmp, "deliverable" + ext)
+    with open(copy, "wb") as fh:
+      fh.write(data)
+    ok, detail = selfcheck.check(copy)
+  return ("ok", detail) if ok else ("error", f"error: {detail}")
+
+
+# --- world mode ------------------------------------------------------------------------------------
+
+
+async def snapshot(session: Any, roots: list[str]) -> dict[str, tuple[int, float]]:
+  """`{path: (size, mtime)}` for every file under `roots`, from one `find -printf` exec."""
+  roots = [r for r in roots if r]
+  if not roots:
+    return {}
+  workdir = str(getattr(session, "workdir", "") or "/")
+  targets = " ".join(sq(_abs(r, workdir)) for r in roots)
+  out: dict[str, tuple[int, float]] = {}
+  try:
+    r = await session.exec(f"find {targets} -type f -printf '%s %T@ %p\\n' 2>/dev/null", timeout_sec=120)
+  except taskbridge.Cancelled:
+    raise
+  except Exception:  # pylint: disable=broad-except
+    return out
+  for line in str(r.get("output") or "").splitlines():
+    m = re.match(r"\s*(\d+)\s+([\d.]+)\s+(.+)$", line)
+    if m:
+      out[m.group(3)] = (int(m.group(1)), float(m.group(2)))
+  return out
+
+
+async def world_acceptance(session: Any, briefing: Any, snapshot_before: dict[str, tuple[int, float]],
+                           toolbox: Any = None, mcp_writes: int = 0) -> Report:
+  """Passes when a listed root changed or an MCP write happened, and the final message names what changed."""
+  roots = list(getattr(briefing, "deliverables", None) or [])
+  workdir = str(getattr(session, "workdir", "") or "/")
+  writes = int(mcp_writes or 0) + int(getattr(toolbox, "mcp_writes", 0) or 0)
+  after = await snapshot(session, roots)
+  before = dict(snapshot_before or {})
+  changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+  final = str(getattr(session, "final_message", "") or "").strip()
+  items: list[tuple[str, str, str]] = []
+  ok = bool(final) and (bool(changed) or writes > 0)
+  for root in roots:
+    full = _abs(root, workdir).rstrip("/")
+    under = [p for p in changed if p == full or p.startswith(full + "/")]
+    if under:
+      shown = ", ".join(under[:MAX_CHANGED]) + (f" (+{len(under) - MAX_CHANGED} more)" if len(under) > MAX_CHANGED else "")
+      if final and root not in final and full not in final:
+        ok = False
+        items.append((root, "unreported", f"{len(under)} changed file(s) not mentioned in the final message: {shown}"))
+      else:
+        items.append((root, "ok", f"{len(under)} changed file(s): {shown}"))
+    else:
+      items.append((root, "untouched", "no file changed under this root"))
+  if writes:
+    items.append(("(mcp)", "ok", f"{writes} MCP call(s) made"))
+  if not final:
+    items.append(("(final_message)", "empty", "final message is empty"))
+  return Report(ok, items)
+
+
+# --- fresh-context verifier ----------------------------------------------------------------------
+
+
+class _VerifierTools:
+  """Wraps the phase toolbox with the `report_verdict` tool for the verifier role."""
+
+  def __init__(self, inner: Any):
+    self.inner = inner
+    self.verdict: Gaps | None = None
+
+  def schemas(self, role: Any) -> list[dict[str, Any]]:
+    return list(self.inner.schemas(role)) + [REPORT_VERDICT_SCHEMA]
+
+  async def call(self, name: str, args: Any, deadline: float) -> Any:
+    if name == "report_verdict":
+      self.verdict = verdict_from_args(args)
+      return ToolResult("verdict recorded")
+    return await self.inner.call(name, args, deadline)
+
+  def __getattr__(self, name: str) -> Any:
+    return getattr(self.inner, name)
+
+
+def verdict_from_args(args: Any) -> Gaps:
+  """`Gaps` from `report_verdict` arguments (dict, or a JSON string)."""
+  if isinstance(args, str):
+    try:
+      args = json.loads(args)
+    except ValueError:
+      return Gaps(False, [f"unparseable verdict: {args[:500]}"])
+  if not isinstance(args, dict):
+    return Gaps(False, ["unparseable verdict"])
+  raw = args.get("gaps")
+  if isinstance(raw, str):
+    raw = [raw] if raw.strip() else []
+  items = [_gap_text(g) for g in (raw if isinstance(raw, list) else []) if _gap_text(g)]
+  passed = bool(args.get("passed")) and not items
+  if not passed and not items:
+    items = ["verifier reported failure without naming a gap"]
+  return Gaps(passed, items)
+
+
+def _gap_text(gap: Any) -> str:
+  if isinstance(gap, dict):
+    where = " ".join(str(gap[k]) for k in ("requirement_id", "file", "line", "cell", "page") if gap.get(k) not in (None, ""))
+    what = " ".join(str(gap[k]) for k in ("problem", "fix") if gap.get(k) not in (None, ""))
+    return (f"{where}: {what}" if where and what else where or what).strip()
+  return str(gap).strip()
+
+
+def parse_verdict(text: str) -> Gaps:
+  """`PASS`/`GAPS` text fallback: anything else is one gap holding the whole reply."""
+  lines = [ln.rstrip() for ln in (text or "").splitlines() if ln.strip()]
+  if not lines:
+    return Gaps(False, ["verifier returned no verdict"])
+  first = lines[0].strip().strip("*#` ").strip()
+  if re.match(r"^pass\b", first, re.I):
+    return Gaps(True, [])
+  if re.match(r"^gaps?\b", first, re.I):
+    items: list[str] = []
+    for ln in lines[1:]:
+      m = re.match(r"^\s*(?:\d+[.)]|[-*•])\s+(.*)$", ln)
+      if m:
+        items.append(m.group(1).strip())
+      elif items:
+        items[-1] = (items[-1] + " " + ln.strip()).strip()
+      else:
+        items.append(ln.strip())
+    return Gaps(False, items or ["GAPS reported without detail"])
+  return Gaps(False, ["\n".join(lines).strip()])
+
+
+def open_hard_md(ledger: Any) -> str:
+  """Markdown table of the open/violated hard rows (`ledger.open_hard()`), or a note when none."""
+  rows = _open_hard(ledger)
+  if not rows:
+    return "(no open or violated hard constraints in the ledger; still check the instruction yourself)"
+  lines = ["| id | status | requirement | source | evidence |", "|---|---|---|---|---|"]
+  for r in rows:
+    lines.append(f"| {r.get('id', '')} | {r.get('status', '')} | {_cell(r.get('text', ''), 200)} | "
+                 f"{_cell(r.get('source', ''), 60)} | {_cell(r.get('evidence', ''), 160)} |")
+  return "\n".join(lines)
+
+
+def _open_hard(ledger: Any) -> list[dict[str, Any]]:
+  fn = getattr(ledger, "open_hard", None)
+  if callable(fn):
+    return list(fn())
+  return [r for r in (getattr(ledger, "rows", None) or []) if r.get("hard") and r.get("status") in ("open", "violated")]
+
+
+async def verifier(agent: Any, briefing: Any, ledger: Any, deliverables: list[str], deadline: float,
+                   acceptance_report: Any = None) -> Gaps:
+  """Runs the read-only verifier on a fresh history; returns `Gaps(passed, items)`."""
+  from stamp import prompts  # local: keeps the import graph acyclic with orchestrator
+
+  cfg, session = agent.cfg, agent.session
+  if getattr(agent.history, "task", None) is not None or getattr(agent.history, "messages", None):
+    fresh = History(cfg)
+    fresh.notes = list(getattr(agent.history, "notes", []) or [])
+    fresh.ledger_text = str(getattr(agent.history, "ledger_text", "") or "")
+    agent.history = fresh
+  agent.history.ledger_text = open_hard_md(ledger)
+  listing = acceptance_report.listing_md() if hasattr(acceptance_report, "listing_md") else _plain_listing(
+      acceptance_report, deliverables)
+  system = prompts.render(
+      prompts.VERIFIER_SYSTEM, workdir=getattr(session, "workdir", "/"),
+      time_total_min=max(1, int((deadline - time.monotonic()) // 60)), deliverables=prompts.bullet(deliverables))
+  user = prompts.render(prompts.VERIFIER, briefing=_md(briefing), ledger=open_hard_md(ledger),
+                        deliverables=listing) + VERDICT_INSTRUCTION
+  tools = _VerifierTools(agent.toolbox)
+  original = agent.toolbox
+  agent.toolbox = tools
+
+  def stop_when(reply: Any) -> bool:
+    for call in getattr(reply, "tool_calls", None) or []:
+      if getattr(call, "name", "") == "report_verdict":
+        tools.verdict = verdict_from_args(getattr(call, "arguments", {}))
+        return True
+    return False
+
+  try:
+    text = await agent.run(system, user, role="ro", effort=getattr(cfg, "effort_verify", "high"),
+                           deadline=deadline, stop_when=stop_when, phase="verify")
+  finally:
+    agent.toolbox = original
+  return tools.verdict if tools.verdict is not None else parse_verdict(text)
+
+
+def _plain_listing(report: Any, deliverables: list[str]) -> str:
+  status = {p: (s, d) for p, s, d in (getattr(report, "items", None) or [])}
+  members = getattr(report, "members", None) or {}
+  lines = []
+  for p in deliverables:
+    s, d = status.get(p, ("not checked", ""))
+    lines.append(f"- {p}: {s}" + (f" ({d})" if d else ""))
+    lines.extend(f"    - {m}" for m in members.get(p, [])[:200])
+  return "\n".join(lines) if lines else "- (none)"
+
+
+# --- finalize ------------------------------------------------------------------------------------
+
+
+async def finalize(session: Any, ws: Any, deliverables: list[str], cfg: Any = None) -> list[str]:
+  """Deterministic fixups before the last acceptance; returns one line per fixup. Never raises."""
+  notes: list[str] = []
+  workdir = posixpath.normpath(str(getattr(session, "workdir", "") or "/"))
+  for path in deliverables:
+    if not path.lower().endswith(".zip"):
+      continue
+    full = _abs(path, workdir)
+    try:
+      r = await session.exec(f"[ -s {sq(full)} ] && echo present", timeout_sec=30)
+      if int(r.get("exit_code") or 0) == 0 and "present" in str(r.get("output") or ""):
+        continue
+      src = posixpath.dirname(full)
+      if posixpath.normpath(src) == workdir or not src:
+        src = posixpath.join(workdir, "output")
+      r = await session.exec(ZIP_BUILD.format(dir=sq(src), zip=sq(full)), timeout_sec=300)
+      out = str(r.get("output") or "").strip()
+      if int(r.get("exit_code") or 0) == 0 and out.isdigit():
+        notes.append(f"built missing {path} from {out} file(s) in {src}")
+      elif int(r.get("exit_code") or 0) == 3:
+        continue  # nothing to zip
+      else:
+        notes.append(f"could not build {path}: {out[-200:]}")
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      notes.append(f"could not build {path}: {type(exc).__name__}: {str(exc)[:200]}")
+  return notes
+
+
+# --- helpers ------------------------------------------------------------------------------------
+
+
+def _abs(path: str, workdir: str) -> str:
+  return path if path.startswith("/") else posixpath.join(workdir, path)
+
+
+def _md(briefing: Any) -> str:
+  fn = getattr(briefing, "markdown", None)
+  try:
+    return str(fn()) if callable(fn) else str(briefing)
+  except Exception:  # pylint: disable=broad-except
+    return str(briefing)
+
+
+def _cell(text: Any, limit: int) -> str:
+  text = " ".join(str(text or "").split()).replace("|", "\\|")
+  return text if len(text) <= limit else text[: limit - 1] + "…"

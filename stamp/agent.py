@@ -17,11 +17,13 @@ deadline, stop_when=None)` returns the model's final text. Per step:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import time
 from typing import Any, Callable
 
 from stamp import llm as llm_mod
+from stamp import taskbridge
 from stamp.llm import Reply
 from stamp.tools import ToolResult
 
@@ -104,6 +106,8 @@ class Agent:
     for call in reply.tool_calls:
       try:
         result = await self.toolbox.call(call.name, call.arguments, deadline)
+      except (taskbridge.Cancelled, asyncio.CancelledError):
+        raise  # a cancelled task ends the loop; it is never a tool error
       except Exception as exc:  # pylint: disable=broad-except
         result = ToolResult(f"error: {call.name} failed: {type(exc).__name__}: {str(exc)[:1000]}")
       if not isinstance(result, ToolResult):
