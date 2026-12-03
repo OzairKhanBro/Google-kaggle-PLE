@@ -1,0 +1,347 @@
+"""Recon: what the task container offers, what the task asks for (spec 3.3.1, 3.5, 10).
+
+`probe(session, task, llm=None, cfg=None)` runs a handful of `exec` commands
+in the task container (python version, installed packages, file tree), parses
+deliverable paths out of the instruction, indexes each MCP server's tools and
+sends one tiny image through the model to learn whether the endpoint accepts
+vision input (a 400 switches vision off for the run: `cfg.vision_ok`).
+
+`Briefing.markdown()` is the compact (<= ~3,000 chars) summary that the
+planner, builder and verifier prompts embed.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import posixpath
+import re
+import struct
+import zlib
+from typing import Any
+
+import openai
+
+from stamp import paths, taskbridge
+
+EXCLUDE_DIRS = ("tools", ".apps_data", "node_modules", "__pycache__", ".git")
+DENY_NAMES = ("tests", "reference", ".plebench")  # exact segment names (paths.DENY_EXACT)
+DENY_GLOBS = ("ground_truth*", "grader*")  # segment prefixes (paths.DENY_PREFIXES)
+ALWAYS_EXT = (".zip", ".xlsx", ".docx", ".md", ".py", ".ifc", ".csv", ".json", ".pdf", ".dxf")
+KEYWORDS = re.compile(r"\b(deliverable|save|write|writ(?:e|ten)|submit|submission|output|produce|export)", re.I)
+MAX_TREE = 20000
+MAX_MCP_TOOLS = 40
+MARKDOWN_CHARS = 3000
+# packages worth naming in the briefing; everything else is counted
+RELEVANT = frozenset(
+    "numpy scipy pandas shapely openpyxl xlsxwriter ezdxf ifcopenshell pypdf pdfplumber pymupdf "
+    "python-docx docx lxml pillow networkx matplotlib trimesh reportlab fluids coolprop psychrolib "
+    "sympy pint pynitefea sectionproperties ht numpy-financial pypdfium2 rapidocr-onnxruntime "
+    "opencv-python requests pyyaml xlrd tabulate".split()
+)
+
+_ABS_PATH = re.compile(r"(?<![\w.])(?:/[\w.\-+@]+)+")
+_REL_PATH = re.compile(r"(?<![\w/.\-])(?:output|outputs|deliverables?|results?|out)/[\w.\-+/]*")
+_BARE_FILE = re.compile(r"(?<![\w/.\-])[\w\-]+\.(?:zip|xlsx|docx|md|py|ifc|csv|json|pdf|dxf|txt|xml|yaml|yml)\b")
+_UNDER_DIR = re.compile(r"\b(?:under|in|into|to|inside)\s+[`'\"]?((?:[\w.\-]+/)+)")
+_SENTENCE = re.compile(r"(?<=[.!?\n])\s+|\n")
+_TRAIL = ".,;:)]}'\"`"
+
+
+@dataclasses.dataclass
+class Briefing:
+  """What recon learned about the task container and the task."""
+
+  python: str  # "3.11.4" or "" when python3 is missing
+  packages: dict[str, str]
+  has_pip: bool
+  tree: list[tuple[str, int, str]]  # (absolute path, bytes, kind = extension without the dot)
+  deliverables: list[str]
+  mcp_index: dict[str, list[tuple[str, str]]] | None
+  total_mb: float
+  vision_ok: bool
+
+  @property
+  def python_tag(self) -> str:
+    """CPython ABI tag such as `cp311`, or "" when unknown."""
+    m = re.match(r"(\d+)\.(\d+)", self.python or "")
+    return f"cp{m.group(1)}{m.group(2)}" if m else ""
+
+  def markdown(self) -> str:
+    """Compact briefing for prompts (about `MARKDOWN_CHARS` at most)."""
+    parts = [self._deliverables_md(), self._python_md(), self._mcp_md()]
+    budget = MARKDOWN_CHARS - sum(len(p) + 2 for p in parts)
+    return "\n\n".join([self._tree_md(max(400, budget))] + [p for p in parts if p])
+
+  def _deliverables_md(self) -> str:
+    if not self.deliverables:
+      return "## Deliverables\n(none parsed from the instruction; derive them from the task text)"
+    return "## Deliverables (paths verbatim from the instruction)\n" + "\n".join(f"- {p}" for p in self.deliverables)
+
+  def _python_md(self) -> str:
+    if not self.python:
+      return "## Task container Python\npython3 not found"
+    named = sorted((n, v) for n, v in self.packages.items() if n.lower() in RELEVANT)
+    rest = len(self.packages) - len(named)
+    line = ", ".join(f"{n} {v}" for n, v in named) or "none of the usual engineering packages"
+    if rest > 0:
+      line += f" (+{rest} other{'s' if rest != 1 else ''})"
+    pip = "pip available" if self.has_pip else "no pip (no network anyway)"
+    return f"## Task container Python\nPython {self.python} ({pip}); {len(self.packages)} packages: {line}"
+
+  def _mcp_md(self) -> str:
+    if not self.mcp_index:
+      return ""
+    lines = ["## MCP servers (use mcp_find / mcp_call)"]
+    for server, tools in self.mcp_index.items():
+      names = ", ".join(n for n, _ in tools[:12]) + (" ..." if len(tools) > 12 else "")
+      lines.append(f"- {server}: {len(tools)} tools: {names}")
+    return "\n".join(lines)
+
+  def _tree_md(self, budget: int) -> str:
+    if not self.tree:
+      return "## Input tree\n(no files under workdir)"
+    by_kind: dict[str, list[tuple[str, int]]] = {}
+    for path, size, kind in self.tree:
+      by_kind.setdefault(kind or "(none)", []).append((path, size))
+    head = f"## Input tree: {len(self.tree)} files, {self.total_mb:.1f} MB"
+    groups = sorted(by_kind.items(), key=lambda kv: -sum(s for _, s in kv[1]))
+    lines = [head, "By type: " + "; ".join(
+        f"{k} x{len(v)} ({sum(s for _, s in v) / 2**20:.1f} MB)" for k, v in groups[:14]
+    ) + (f"; +{len(groups) - 14} more types" if len(groups) > 14 else "")]
+    largest = sorted(self.tree, key=lambda t: -t[1])[:10]
+    lines.append("Largest: " + "; ".join(f"{p} ({_human(s)})" for p, s, _ in largest))
+    listing = sorted(p for p, _, _ in self.tree)
+    text = "\n".join(lines) + "\nFiles:\n" + "\n".join(listing)
+    if len(text) <= budget:
+      return text
+    text = "\n".join(lines)
+    if len(text) > budget:
+      text = text[: budget - 4] + " ..."
+    return text
+
+
+def _human(size: int) -> str:
+  return f"{size / 2**20:.1f} MB" if size >= 2**20 else f"{size / 1024:.0f} KB" if size >= 1024 else f"{size} B"
+
+
+# --- deliverables -------------------------------------------------------------
+
+
+def deliverables(instruction: str, existing: Any = ()) -> list[str]:
+  """Deliverable paths named by `instruction`, verbatim, in order, deduplicated.
+
+  Rules: every absolute path and every `output/...` path with an extension in
+  `ALWAYS_EXT` is a deliverable; other path-like tokens count only when their
+  sentence mentions saving, writing, submitting or a deliverable; bare file
+  names are joined to a directory named with "under/in/to <dir>/" in the same
+  sentence. A path already present in `existing` (the input tree) is an input,
+  not a deliverable, unless its sentence carries one of those keywords. Paths
+  on the fair-play deny-list are never listed.
+  """
+  found: list[str] = []
+  existing = set(existing)
+  for sentence in _SENTENCE.split(instruction or ""):
+    keyed = bool(KEYWORDS.search(sentence))
+    target = _UNDER_DIR.search(sentence)
+    seen_in_sentence: set[str] = set()
+    for m in list(_ABS_PATH.finditer(sentence)) + list(_REL_PATH.finditer(sentence)):
+      tok = m.group(0).rstrip(_TRAIL)
+      if not tok or tok.endswith("/") or paths.deny(tok) or (tok in existing and not keyed):
+        continue
+      ext = posixpath.splitext(tok)[1].lower()
+      relative_out = not tok.startswith("/")
+      if ext in ALWAYS_EXT or relative_out or (keyed and ext):
+        if ext:
+          found.append(tok)
+          seen_in_sentence.add(posixpath.basename(tok))
+    if not keyed:
+      continue
+    for m in _BARE_FILE.finditer(sentence):
+      name = m.group(0)
+      if name in seen_in_sentence or any(f.endswith("/" + name) for f in found):
+        continue
+      tok = (target.group(1) + name) if target else name
+      if not paths.deny(tok):
+        found.append(tok)
+  return list(dict.fromkeys(found))
+
+
+# --- probes -------------------------------------------------------------------
+
+
+def _exclude_find(workdir: str) -> str:
+  names = [*EXCLUDE_DIRS, *DENY_NAMES]
+  prune = " -o ".join([f"-name {taskbridge_sq(n)}" for n in names] + [f"-name {taskbridge_sq(g)}" for g in DENY_GLOBS])
+  return f"find {taskbridge_sq(workdir)} \\( {prune} \\) -prune -o -type f"
+
+
+def taskbridge_sq(text: str) -> str:
+  return "'" + str(text).replace("'", "'\\''") + "'"
+
+
+async def _run(session: Any, command: str, timeout: int = 120) -> tuple[int, str]:
+  try:
+    r = await session.exec(command, timeout_sec=timeout)
+  except taskbridge.Cancelled:
+    raise
+  except Exception as exc:  # pylint: disable=broad-except
+    return 1, f"{type(exc).__name__}: {exc}"
+  return int(r.get("exit_code") or 0), str(r.get("output") or "")
+
+
+async def probe_python(session: Any) -> tuple[str, dict[str, str], bool]:
+  """Returns (version, packages, has_pip) from the task container."""
+  code, out = await _run(session, "python3 -c 'import sys;print(\"%d.%d.%d\"%sys.version_info[:3])'")
+  version = out.strip().splitlines()[0].strip() if code == 0 and out.strip() else ""
+  if not re.match(r"\d+\.\d+", version):
+    return "", {}, False
+  code, out = await _run(session, "python3 -m pip list --format=json --disable-pip-version-check 2>/dev/null")
+  packages = _parse_pip(out) if code == 0 else None
+  has_pip = packages is not None
+  if packages is None:
+    code, out = await _run(
+        session,
+        "python3 -c 'import json,importlib.metadata as m;"
+        "print(json.dumps({d.metadata[\"Name\"]:d.version for d in m.distributions() if d.metadata[\"Name\"]}))'",
+    )
+    packages = _parse_json_dict(out) if code == 0 else {}
+  return version, packages, has_pip
+
+
+def _parse_pip(out: str) -> dict[str, str] | None:
+  start = out.find("[")
+  if start < 0:
+    return None
+  try:
+    rows = json.loads(out[start:])
+  except ValueError:
+    return None
+  if not isinstance(rows, list):
+    return None
+  return {str(r["name"]): str(r.get("version", "")) for r in rows if isinstance(r, dict) and r.get("name")}
+
+
+def _parse_json_dict(out: str) -> dict[str, str]:
+  start = out.find("{")
+  try:
+    data = json.loads(out[start:]) if start >= 0 else {}
+  except ValueError:
+    return {}
+  return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+async def probe_tree(session: Any, workdir: str) -> list[tuple[str, int, str]]:
+  """(path, size, kind) for files under `workdir`, excluded dirs and denied paths dropped."""
+  base = _exclude_find(workdir)
+  code, out = await _run(session, base + " -printf '%s %p\\n' 2>/dev/null", timeout=300)
+  if code != 0 or not out.strip():
+    code, out = await _run(session, base + " -exec stat -c '%s %n' {} + 2>/dev/null", timeout=300)
+  tree: list[tuple[str, int, str]] = []
+  for line in out.splitlines():
+    size, _, path = line.strip().partition(" ")
+    if not size.isdigit() or not path or paths.deny(path):
+      continue
+    if any(seg in EXCLUDE_DIRS for seg in path.split("/")):
+      continue
+    ext = posixpath.splitext(path)[1].lower().lstrip(".")
+    tree.append((path, int(size), ext))
+    if len(tree) >= MAX_TREE:
+      break
+  return tree
+
+
+async def probe_mcp(session: Any) -> dict[str, list[tuple[str, str]]] | None:
+  """{server name: [(tool, one-line description)]} for every reachable MCP server."""
+  servers = list(getattr(session, "mcp_servers", None) or [])
+  if not servers:
+    return None
+  index: dict[str, list[tuple[str, str]]] = {}
+  for server in servers:
+    url = str(server.get("url") or "")
+    name = str(server.get("name") or url)
+    try:
+      client = taskbridge.MCPClient(session, url)
+      await client.initialize()
+      tools = await client.list_tools()
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      await session.log(f"recon: MCP server {name}: {type(exc).__name__}: {exc}"[:500])
+      continue
+    index[name] = [
+        (str(t.get("name")), str(t.get("description") or "").strip().splitlines()[0][:80]
+         if str(t.get("description") or "").strip() else "")
+        for t in tools[:MAX_MCP_TOOLS]
+    ]
+  return index or None
+
+
+def tiny_png(side: int = 64) -> bytes:
+  """A `side`x`side` mid-grey RGB PNG built from the stdlib (no Pillow)."""
+  raw = b"".join(b"\x00" + bytes([128, 128, 128]) * side for _ in range(side))
+
+  def chunk(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+  return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+          + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+async def probe_vision(llm: Any, session: Any, cfg: Any = None) -> bool:
+  """One tiny image through the model: False when the endpoint answers 400."""
+  mode = str(getattr(cfg, "vision", "auto") or "auto").lower()
+  if mode in ("off", "0", "false", "no"):
+    return False
+  if mode in ("on", "1", "true", "yes") or llm is None or getattr(cfg, "fake_llm", False):
+    return True
+  import base64  # pylint: disable=import-outside-toplevel
+
+  uri = "data:image/png;base64," + base64.b64encode(tiny_png()).decode()
+  messages = [
+      {"role": "system", "content": "Reply with one word."},
+      {"role": "user", "content": [
+          {"type": "text", "text": "What colour is this square?"},
+          {"type": "image_url", "image_url": {"url": uri}},
+      ]},
+  ]
+  try:
+    await llm.chat(messages, [], effort="low", max_output_tokens=1024, phase="recon-vision")
+  except openai.APIStatusError as exc:
+    if exc.status_code == 400:
+      await session.log(f"recon: vision off for this run (400: {str(exc)[:200]})")
+      return False
+    await session.log(f"recon: vision probe inconclusive ({type(exc).__name__}); keeping images on")
+  except taskbridge.Cancelled:
+    raise
+  except Exception as exc:  # pylint: disable=broad-except
+    await session.log(f"recon: vision probe inconclusive ({type(exc).__name__}: {str(exc)[:200]}); keeping images on")
+  return True
+
+
+async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = None) -> Briefing:
+  """Collects the `Briefing` for `session` (see module docstring).
+
+  Args:
+    session: `taskbridge.Session` (or a fake) for the task container.
+    task: The task message (unused beyond `session`; kept for the call shape).
+    llm: `stamp.llm.LLM` for the vision probe; `None` skips it (vision on).
+    cfg: `stamp.config.Config`; gets `vision_ok` set when given.
+  """
+  del task  # everything needed is on the session
+  workdir = str(getattr(session, "workdir", None) or "/")
+  python, packages, has_pip = await probe_python(session)
+  tree = await probe_tree(session, workdir)
+  total_mb = round(sum(s for _, s, _ in tree) / 2**20, 2)
+  wanted = deliverables(str(getattr(session, "instruction", "") or ""), (p for p, _, _ in tree))
+  mcp_index = await probe_mcp(session)
+  vision_ok = await probe_vision(llm, session, cfg)
+  if cfg is not None:
+    cfg.vision_ok = vision_ok
+  briefing = Briefing(python, packages, has_pip, tree, wanted, mcp_index, total_mb, vision_ok)
+  await session.log(
+      f"recon: python {python or 'none'}, {len(packages)} packages, pip={has_pip}, {len(tree)} files "
+      f"({total_mb} MB), deliverables={wanted}, mcp={ {k: len(v) for k, v in (mcp_index or {}).items()} }, "
+      f"vision={vision_ok}"
+  )
+  return briefing

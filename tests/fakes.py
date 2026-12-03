@@ -210,3 +210,31 @@ def write_script(path, replies: list[dict]) -> str:
   """Writes a fake-LLM script file and returns its path as a string."""
   path.write_text(json.dumps(replies))
   return str(path)
+
+
+class ExecSession(FakeSession):
+  """`FakeSession` whose `exec` dispatches on command prefixes.
+
+  Register handlers with `on(prefix, fn)` where `fn(command) -> dict | str`;
+  a string becomes `{"exit_code": 0, "output": str}`. The first handler whose
+  prefix (or substring, when `anywhere=True`) matches wins; unmatched commands
+  fall back to the base behaviour (exit 0, no output).
+  """
+
+  def __init__(self, *args, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.handlers: list[tuple[str, bool, Any]] = []
+
+  def on(self, prefix: str, fn: Any, anywhere: bool = False) -> "ExecSession":
+    self.handlers.append((prefix, anywhere, fn))
+    return self
+
+  async def exec(self, command: str, timeout_sec: int = 120) -> dict[str, Any]:
+    self.execs.append(command)
+    for prefix, anywhere, fn in self.handlers:
+      if (prefix in command) if anywhere else command.startswith(prefix):
+        out = fn(command)
+        if isinstance(out, str):
+          out = {"exit_code": 0, "output": out}
+        return {"truncated": False, "timed_out": False, **out}
+    return {"exit_code": 0, "output": "", "truncated": False, "timed_out": False}
