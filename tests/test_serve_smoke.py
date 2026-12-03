@@ -22,7 +22,10 @@ import websockets
 ROOT = Path(__file__).resolve().parents[1]
 SERVE = ROOT / "serve.py"
 
+# One scripted reply per model call through the full pipeline: planner (plan
+# text), builder (write_file, then its summary), verifier ("PASS").
 SCRIPT = [
+    {"text": "# Plan\n1. write HELLO to /app/hello.txt", "tool_calls": []},
     {
         "text": "",
         "tool_calls": [
@@ -33,6 +36,7 @@ SCRIPT = [
         ],
     },
     {"text": "Wrote /app/hello.txt containing HELLO.", "tool_calls": []},
+    {"text": "PASS\n- /app/hello.txt contains HELLO", "tool_calls": []},
 ]
 
 

@@ -13,6 +13,7 @@ import os
 from typing import Any
 
 _TRUE = {"1", "true", "yes", "on"}
+PHASES = ("recon", "ledger", "verify")
 
 
 @dataclasses.dataclass
@@ -39,6 +40,28 @@ class Config:
   mirror_max_mb: int = 600
   fake_llm: bool = False
   fake_script: str = ""
+  # orchestrator / phase knobs
+  phases: str = "full"  # comma set of recon,ledger,verify; "full" = all, "baseline" = none
+  recon_only: bool = False  # probe the container, log the briefing, stop ($0, no model call)
+  briefing_log: bool = False  # also log the BRIEFING_BEGIN/END block during a normal run
+  out_dir: str = "/tmp/stamp/out"  # harness-side: ledger.json, plan.md, gaps.md, spilled outputs
+  ws_root: str = "/tmp/ws"  # harness-side workspace mirror
+  site_dir: str = ""  # injected toolkit site dir inside the task container
+  vision_ok: bool = True  # flipped off by the recon vision probe
+  share_skeleton_gate: float = 0.25  # directive turn if no deliverable exists by then
+  max_fix_rounds: int = 2
+  max_done_rejections: int = 3
+  recon_timeout_sec: int = 180
+  hooks: dict = dataclasses.field(default_factory=dict)  # tool hooks (ledger/note), not from env
+
+  def phase_set(self) -> set[str]:
+    """Enabled optional phases: subset of {recon, ledger, verify}."""
+    raw = (self.phases or "full").strip().lower()
+    if raw in ("full", "all", ""):
+      return set(PHASES)
+    if raw in ("baseline", "none"):
+      return set()
+    return {p.strip() for p in raw.split(",") if p.strip() in PHASES}
 
   @classmethod
   def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -57,7 +80,7 @@ class Config:
         "api_key": env.get("OPENAI_API_KEY") or env.get("MODEL_API_KEY") or "",
     }
     for field in dataclasses.fields(cls):
-      if field.name in values:
+      if field.name in values or field.default is dataclasses.MISSING:
         continue
       raw = env.get(ENV_NAMES[field.name])
       if raw is None or raw == "":
@@ -84,6 +107,6 @@ ENV_NAMES: dict[str, str] = {
     **{
         f.name: f"STAMP_{f.name.upper()}"
         for f in dataclasses.fields(Config)
-        if f.name not in ("model_name", "base_url", "api_key")
+        if f.name not in ("model_name", "base_url", "api_key") and f.default is not dataclasses.MISSING
     },
 }
