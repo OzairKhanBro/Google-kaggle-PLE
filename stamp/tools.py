@@ -1,0 +1,469 @@
+"""Tool registry: JSON-schema function tools and their execution (spec 3.2).
+
+`Toolbox(session, cfg, ws=None)` exposes `schemas(role)` and
+`call(name, args, deadline) -> ToolResult`. Tools run either in the task
+container (`session.exec` / `read_file` / `write_file`), harness-side
+(`hpython`, document summaries, image rendering) or against task MCP servers
+(`taskbridge.MCPClient`). Every file tool refuses `paths.deny` paths; `bash`
+is forced into `workdir`; long outputs are middle-cut and the full text spilled
+to `cfg.out_dir` (`/tmp/stamp/out/<n>.txt`).
+
+Roles: `ro` (read-only subset for the verifier) and `rw` (everything).
+`ledger`/`note` call `Toolbox.hooks["ledger"|"note"]` when the orchestrator
+has installed them, else report "unavailable". Workspace mirror (`push`,
+`pull`, `ws.local`) is a `Protocol` implemented in the recon task.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Protocol
+
+from stamp import paths, taskbridge, tools_docs
+
+HARNESS_ROOT = Path(__file__).resolve().parents[1]
+PLAYBOOK_DIR = HARNESS_ROOT / "toolkit" / "playbooks"
+DEFAULT_OUT_DIR = "/tmp/stamp/out"
+DEFAULT_WS_ROOT = "/tmp/ws"
+DEFAULT_TIMEOUT = 120
+MAX_TIMEOUT = 600
+DEADLINE_MARGIN = 30  # seconds kept back from any tool timeout
+MCP_TOP = 10
+RO_TOOLS = ("read_file", "view_image", "hpython", "mcp_find", "playbook", "ledger", "note")
+RW_ONLY = ("bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call")
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+class Workspace(Protocol):
+  """Harness-side mirror of the task's input tree (implemented in recon)."""
+
+  def local(self, path: str) -> str | None:
+    """Local mirror path for a task-container `path`, or None when absent."""
+
+  async def push(self, path: str) -> str:
+    """Copies mirror -> task container; returns a status line."""
+
+  async def pull(self, path: str) -> str:
+    """Copies task container -> mirror; returns a status line."""
+
+
+@dataclasses.dataclass
+class ToolResult:
+  text: str
+  images: list[bytes] = dataclasses.field(default_factory=list)
+
+
+def middle_cut(text: str, limit: int, note: str = "") -> str:
+  """Keeps the head and tail of `text` within `limit` chars."""
+  if len(text) <= limit:
+    return text
+  half = max(0, (limit - 200) // 2)
+  cut = len(text) - 2 * half
+  marker = f"\n... [{cut} chars cut{note}] ...\n"
+  return text[:half] + marker + text[-half:] if half else marker
+
+
+def sq(text: str) -> str:
+  """Always single-quotes `text` for a POSIX shell (`shlex.quote` skips safe words)."""
+  return "'" + str(text).replace("'", "'\\''") + "'"
+
+
+def _s(name: str, description: str, props: dict[str, Any], required: list[str]) -> dict[str, Any]:
+  return {
+      "type": "function",
+      "function": {
+          "name": name,
+          "description": description,
+          "parameters": {"type": "object", "properties": props, "required": required},
+      },
+  }
+
+
+_STR = {"type": "string"}
+_INT = {"type": "integer"}
+_TIMEOUT = {"type": "integer", "description": f"seconds, default {DEFAULT_TIMEOUT}, max {MAX_TIMEOUT}"}
+
+
+class Toolbox:
+  """Executes the harness tools for one task session."""
+
+  def __init__(self, session: Any, cfg: Any, ws: Workspace | None = None):
+    self.session, self.cfg, self.ws = session, cfg, ws
+    self.hooks: dict[str, Callable[..., str]] = dict(getattr(cfg, "hooks", None) or {})
+    self.out_dir = str(getattr(cfg, "out_dir", "") or DEFAULT_OUT_DIR)
+    self.ws_root = str(getattr(cfg, "ws_root", "") or DEFAULT_WS_ROOT)
+    self._spill_n = 0
+    self._catalog: list[dict[str, Any]] | None = None
+    self._clients: dict[str, Any] = {}
+    self._handlers: dict[str, Callable[..., Any]] = {
+        "bash": self.bash, "python": self.python, "hpython": self.hpython,
+        "read_file": self.read_file, "write_file": self.write_file, "edit_file": self.edit_file,
+        "view_image": self.view_image, "push": self.push, "pull": self.pull,
+        "mcp_find": self.mcp_find, "mcp_call": self.mcp_call, "playbook": self.playbook,
+        "ledger": self.ledger, "note": self.note,
+    }
+
+  # --- registry -----------------------------------------------------------------
+
+  def schemas(self, role: str | set[str]) -> list[dict[str, Any]]:
+    """Function-tool schemas for `role` (`"ro"` or `"rw"`, or a set of roles)."""
+    roles = {role} if isinstance(role, str) else set(role)
+    rw = "rw" in roles
+    names = list(RO_TOOLS) + (list(RW_ONLY) if rw else [])
+    order = ["bash", "python", "hpython", "read_file", "write_file", "edit_file", "view_image",
+             "push", "pull", "mcp_find", "mcp_call", "playbook", "ledger", "note"]
+    all_schemas = self._schemas(readonly=not rw)
+    return [all_schemas[n] for n in order if n in names]
+
+  def _schemas(self, readonly: bool) -> dict[str, dict[str, Any]]:
+    hp_note = (
+        " This role is read-only: do not write files from hpython; compute and report."
+        if readonly else " Write outputs under the workspace mirror and `push` them."
+    )
+    return {
+        "bash": _s("bash", "Run a shell command in the task container (cwd = workdir). Long output is "
+                   "middle-cut and spilled to a file.", {"command": _STR, "timeout_sec": _TIMEOUT}, ["command"]),
+        "python": _s("python", "Run Python 3 code in the task container (its own packages; injected toolkit "
+                     "on PYTHONPATH when available).", {"code": _STR, "timeout_sec": _TIMEOUT}, ["code"]),
+        "hpython": _s("hpython", "Run Python harness-side with the full engineering stack (numpy, scipy, "
+                      "pandas, pymupdf, ezdxf, ifcopenshell, PyNite, fluids, CoolProp, toolkit.engcalc) in the "
+                      "workspace mirror. Preferred for calculations and PDF/DXF/IFC work." + hp_note,
+                      {"code": _STR, "timeout_sec": _TIMEOUT}, ["code"]),
+        "read_file": _s("read_file", "Read a text file with line numbers (optional 1-based line range). "
+                        "PDF/XLSX/DOCX/DXF/IFC files are summarised structurally.",
+                        {"path": _STR, "start_line": _INT, "end_line": _INT}, ["path"]),
+        "write_file": _s("write_file", "Create or overwrite (or append to) a file in the task container; "
+                         "parent directories are created.",
+                         {"path": _STR, "content": _STR, "append": {"type": "boolean"}}, ["path", "content"]),
+        "edit_file": _s("edit_file", "Exact-match replace `old` with `new` in a file (old must occur once "
+                        "unless replace_all).",
+                        {"path": _STR, "old": _STR, "new": _STR, "replace_all": {"type": "boolean"}},
+                        ["path", "old", "new"]),
+        "view_image": _s("view_image", "Look at a PDF page or image (rendered to <=1568 px). zoom_box = "
+                         "[x0,y0,x1,y1] fractions crops for detail.",
+                         {"path": _STR, "page": {"type": "integer", "description": "1-based PDF page"},
+                          "zoom_box": {"type": "array", "items": {"type": "number"}}}, ["path"]),
+        "push": _s("push", "Copy a file from the workspace mirror into the task container (deliverables "
+                   "must be pushed).", {"path": _STR}, ["path"]),
+        "pull": _s("pull", "Copy a file from the task container into the workspace mirror.",
+                   {"path": _STR}, ["path"]),
+        "mcp_find": _s("mcp_find", "Search the task's MCP tool catalog; returns the best matches with "
+                       "their input schemas.", {"query": _STR}, ["query"]),
+        "mcp_call": _s("mcp_call", "Call an MCP tool (server and tool names from mcp_find).",
+                       {"server": _STR, "tool": _STR, "arguments": {"type": "object"}}, ["server", "tool"]),
+        "playbook": _s("playbook", "Read an engineering playbook by name; empty name lists the index.",
+                       {"name": _STR}, []),
+        "ledger": _s("ledger", "Add or update a constraint row. action: add|update|list; status: "
+                     "open|met|violated|n/a; evidence: how it was checked.",
+                     {"action": _STR, "id": _STR, "text": _STR, "status": _STR, "evidence": _STR},
+                     ["action"]),
+        "note": _s("note", "Save a durable note that survives context compaction.", {"text": _STR}, ["text"]),
+    }
+
+  async def call(self, name: str, args: Any, deadline: float) -> ToolResult:
+    """Runs tool `name`; never raises for bad input (returns `error: ...`)."""
+    handler = self._handlers.get(name)
+    if handler is None:
+      return ToolResult(f"error: unknown tool {name!r}")
+    if isinstance(args, str):
+      args = _parse_args(args)
+      if not isinstance(args, dict):
+        return ToolResult(f"error: arguments are not a JSON object: {str(args)[:200]}")
+    if not isinstance(args, dict):
+      return ToolResult("error: arguments must be a JSON object")
+    try:
+      return await handler(**args, _deadline=deadline)
+    except TypeError as exc:
+      return ToolResult(f"error: bad arguments for {name}: {exc}")
+    except (taskbridge.Cancelled, asyncio.CancelledError):
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      return ToolResult(f"error: {type(exc).__name__}: {str(exc)[:1000]}")
+
+  # --- helpers ------------------------------------------------------------------
+
+  def _timeout(self, timeout_sec: Any, deadline: float) -> int:
+    asked = int(timeout_sec or DEFAULT_TIMEOUT)
+    left = int(deadline - time.monotonic() - DEADLINE_MARGIN)
+    return max(1, min(asked, MAX_TIMEOUT, max(left, 1)))
+
+  def _truncate(self, text: str) -> str:
+    limit = int(getattr(self.cfg, "result_chars", 20000) or 20000)
+    if len(text) <= limit:
+      return text
+    os.makedirs(self.out_dir, exist_ok=True)
+    self._spill_n += 1
+    spill = os.path.join(self.out_dir, f"{self._spill_n}.txt")
+    with open(spill, "w", encoding="utf-8", errors="replace") as fh:
+      fh.write(text)
+    return middle_cut(text, limit, f"; full output: {spill} (harness-side; read with hpython)")
+
+  def _path(self, path: Any) -> str:
+    full = paths.resolve(str(path), self.session.workdir)
+    if paths.deny(full):
+      raise PermissionError(f"path denied by policy: {full}")
+    return full
+
+  def _writable(self, path: Any) -> str:
+    full = self._path(path)
+    if not paths.allowed_write(full, self.session.workdir, os.environ.get("HOME", "/root")):
+      raise PermissionError(f"writes are limited to the workdir, $HOME and /tmp: {full}")
+    return full
+
+  async def _local_copy(self, full: str) -> tuple[str, bool]:
+    """Local path for `full`: the mirror, else a temp copy (flag says to delete)."""
+    local = self.ws.local(full) if self.ws is not None else None
+    if local and os.path.exists(local):
+      return local, False
+    data = await self.session.read_file(full)
+    return tools_docs.temp_copy(data, Path(full).suffix.lower()), True
+
+  @staticmethod
+  def _exec_text(result: dict[str, Any]) -> str:
+    text = str(result.get("output") or "")
+    tail = []
+    if result.get("timed_out"):
+      tail.append("[timed out]")
+    if result.get("truncated"):
+      tail.append("[output truncated by the evaluator]")
+    if result.get("exit_code") not in (0, None):
+      tail.append(f"[exit code {result.get('exit_code')}]")
+    return (text.rstrip("\n") + ("\n" + " ".join(tail) if tail else "")) or "(no output)"
+
+  # --- execution tools ------------------------------------------------------------
+
+  async def bash(self, command: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
+    wrapped = f"cd {sq(self.session.workdir)} || exit 1; {command}"
+    result = await self.session.exec(wrapped, timeout_sec=self._timeout(timeout_sec, _deadline))
+    return ToolResult(self._truncate(self._exec_text(result)))
+
+  async def python(self, code: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
+    site = str(getattr(self.cfg, "site_dir", "") or "")
+    env = f"PYTHONPATH={site}${{PYTHONPATH:+:$PYTHONPATH}} " if site else ""
+    cmd = f"cd {sq(self.session.workdir)} || exit 1; {env}python3 -c {sq(code)}"
+    result = await self.session.exec(cmd, timeout_sec=self._timeout(timeout_sec, _deadline))
+    return ToolResult(self._truncate(self._exec_text(result)))
+
+  async def hpython(self, code: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
+    os.makedirs(self.ws_root, exist_ok=True)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(HARNESS_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env.setdefault("MPLBACKEND", "Agg")
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, cwd=self.ws_root, env=env,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    timeout = self._timeout(timeout_sec, _deadline)
+    try:
+      out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+      timed_out = False
+    except asyncio.TimeoutError:
+      proc.kill()
+      out, _ = await proc.communicate()
+      timed_out = True
+    text = self._exec_text({
+        "output": out.decode("utf-8", "replace"), "exit_code": proc.returncode, "timed_out": timed_out,
+    })
+    if timed_out:
+      text += f" (after {timeout}s)"
+    return ToolResult(self._truncate(text))
+
+  # --- file tools -----------------------------------------------------------------
+
+  async def read_file(self, path: str, start_line: int | None = None, end_line: int | None = None,
+                      *, _deadline: float) -> ToolResult:
+    full = self._path(path)
+    if tools_docs.is_structured(full):
+      text = await self._structured(full)
+    else:
+      text = (await self.session.read_file(full)).decode("utf-8", "replace")
+    lines = text.splitlines()
+    lo = max(1, int(start_line or 1))
+    hi = min(len(lines), int(end_line or len(lines)))
+    body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(lo, hi + 1))
+    head = f"{full} ({len(lines)} lines" + (f", showing {lo}-{hi}" if (lo, hi) != (1, len(lines)) else "") + ")\n"
+    return ToolResult(self._truncate(head + body))
+
+  async def _structured(self, full: str) -> str:
+    local, temp = await self._local_copy(full)
+    try:
+      return tools_docs.summarize(local)
+    except Exception as exc:  # pylint: disable=broad-except
+      with open(local, "rb") as fh:
+        raw = fh.read()
+      return f"[structural summary failed: {type(exc).__name__}: {exc}; raw text follows]\n" + raw.decode(
+          "utf-8", "replace")
+    finally:
+      if temp:
+        os.unlink(local)
+
+  async def write_file(self, path: str, content: str, append: bool = False, *, _deadline: float) -> ToolResult:
+    full = self._writable(path)
+    parent = os.path.dirname(full)
+    if parent and parent != self.session.workdir.rstrip("/"):
+      await self.session.exec(f"mkdir -p {sq(parent)}", timeout_sec=30)
+    size = await self.session.write_file(full, content, append=bool(append))
+    return ToolResult(f"{'appended to' if append else 'wrote'} {full} ({size} bytes)")
+
+  async def edit_file(self, path: str, old: str, new: str, replace_all: bool = False,
+                      *, _deadline: float) -> ToolResult:
+    full = self._writable(path)
+    if not old:
+      return ToolResult("error: `old` must not be empty")
+    text = (await self.session.read_file(full)).decode("utf-8", "replace")
+    n = text.count(old)
+    if n == 0:
+      return ToolResult(f"error: `old` not found in {full}")
+    if n > 1 and not replace_all:
+      return ToolResult(f"error: `old` occurs {n} times in {full}; pass replace_all or be more specific")
+    text = text.replace(old, new) if replace_all else text.replace(old, new, 1)
+    await self.session.write_file(full, text)
+    done = n if replace_all else 1
+    return ToolResult(f"{full}: {done} replacement{'s' if done != 1 else ''}")
+
+  async def view_image(self, path: str, page: int = 1, zoom_box: Any = None, *, _deadline: float) -> ToolResult:
+    full = self._path(path)
+    ext = Path(full).suffix.lower()
+    if ext != ".pdf" and ext not in tools_docs.IMAGE_EXT:
+      return ToolResult(f"error: view_image handles .pdf and raster images, not {ext or 'this file'}")
+    local, temp = await self._local_copy(full)
+    try:
+      if not getattr(self.cfg, "vision_ok", True):
+        text = "vision unavailable (the model endpoint rejects images)"
+        if ext == ".pdf":
+          text += "; page text follows:\n" + tools_docs.pdf_pages_text(local, [int(page or 1)])
+        return ToolResult(self._truncate(text))
+      png = tools_docs.render(local, int(page or 1), zoom_box)
+      where = f"{full}" + (f" page {page}" if ext == ".pdf" else "") + (f" zoom {list(zoom_box)}" if zoom_box else "")
+      return ToolResult(f"image of {where} ({len(png)} bytes PNG)", [png])
+    finally:
+      if temp:
+        os.unlink(local)
+
+  async def push(self, path: str, *, _deadline: float) -> ToolResult:
+    if self.ws is None:
+      return ToolResult("push unavailable: no workspace mirror for this task")
+    return ToolResult(await self.ws.push(self._writable(path)))
+
+  async def pull(self, path: str, *, _deadline: float) -> ToolResult:
+    if self.ws is None:
+      return ToolResult("pull unavailable: no workspace mirror for this task")
+    return ToolResult(await self.ws.pull(self._path(path)))
+
+  # --- MCP ------------------------------------------------------------------------
+
+  async def _client(self, server: dict[str, Any]) -> Any:
+    name = str(server.get("name") or server.get("url") or "")
+    if name not in self._clients:
+      client = taskbridge.MCPClient(self.session, str(server.get("url") or ""))
+      try:
+        await client.initialize()
+      except Exception as exc:  # pylint: disable=broad-except
+        await self.session.log(f"mcp {name}: initialize failed: {str(exc)[:200]}")
+      self._clients[name] = client
+    return self._clients[name]
+
+  async def catalog(self) -> list[dict[str, Any]]:
+    """All MCP tools across the task's servers (cached after the first call)."""
+    if self._catalog is None:
+      found = []
+      for server in getattr(self.session, "mcp_servers", None) or []:
+        name = str(server.get("name") or server.get("url") or "")
+        try:
+          client = await self._client(server)
+          for tool in await client.list_tools():
+            found.append({**tool, "server": name})
+        except Exception as exc:  # pylint: disable=broad-except
+          await self.session.log(f"mcp {name}: list_tools failed: {str(exc)[:200]}")
+      self._catalog = found
+    return self._catalog
+
+  async def mcp_find(self, query: str, *, _deadline: float) -> ToolResult:
+    catalog = await self.catalog()
+    if not catalog:
+      return ToolResult("no MCP tools are available for this task")
+    q = set(_WORD.findall(str(query).lower()))
+    scored = []
+    for tool in catalog:
+      text = f"{tool['name']} {tool.get('description', '')}".lower()
+      words = set(_WORD.findall(text))
+      score = len(q & words) + sum(0.5 for w in q if len(w) > 3 and w in text)
+      scored.append((score, tool))
+    scored.sort(key=lambda s: (-s[0], s[1]["name"]))
+    lines = [f"{len(catalog)} MCP tools; best matches for {query!r}:"]
+    for score, tool in scored[:MCP_TOP]:
+      desc = middle_cut(tool.get("description", "").strip(), 300)
+      lines.append(f"{tool['server']}/{tool['name']} — {desc}")
+      lines.append(f"  input: {_schema_summary(tool.get('inputSchema') or {})}")
+    return ToolResult(self._truncate("\n".join(lines)))
+
+  async def mcp_call(self, server: str, tool: str, arguments: dict[str, Any] | None = None,
+                     *, _deadline: float) -> ToolResult:
+    match = next((s for s in getattr(self.session, "mcp_servers", None) or []
+                  if str(s.get("name") or s.get("url") or "") == server), None)
+    if match is None:
+      return ToolResult(f"error: unknown MCP server {server!r}; use mcp_find")
+    client = await self._client(match)
+    result = await client.call_tool(tool, dict(arguments or {}))
+    content = result.get("content") if isinstance(result, dict) else None
+    if isinstance(content, list):
+      texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+      body = "\n".join(texts) if texts else json.dumps(content, default=str)
+    else:
+      body = json.dumps(result, default=str)
+    if isinstance(result, dict) and result.get("isError"):
+      body = "error: MCP tool reported an error:\n" + body
+    return ToolResult(self._truncate(body))
+
+  # --- playbook / hooks -----------------------------------------------------------
+
+  async def playbook(self, name: str = "", *, _deadline: float) -> ToolResult:
+    name = (name or "").strip()
+    if not name:
+      target = PLAYBOOK_DIR / "INDEX.md"
+    elif not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+      return ToolResult(f"error: playbook names are lowercase words joined by '-', not {name!r}")
+    else:
+      target = PLAYBOOK_DIR / f"{name}.md"
+    if not target.is_file():
+      return ToolResult(f"error: no playbook {name or 'INDEX'!r}; call playbook with an empty name for the list")
+    return ToolResult(self._truncate(target.read_text(encoding="utf-8")))
+
+  async def ledger(self, *, _deadline: float, **row: Any) -> ToolResult:
+    hook = self.hooks.get("ledger")
+    if hook is None:
+      return ToolResult("ledger unavailable in this phase")
+    return ToolResult(str(hook(row)))
+
+  async def note(self, text: str, *, _deadline: float) -> ToolResult:
+    hook = self.hooks.get("note")
+    if hook is None:
+      return ToolResult("note unavailable in this phase")
+    return ToolResult(str(hook(str(text))))
+
+
+def _parse_args(raw: str) -> Any:
+  try:
+    return json.loads(raw or "{}")
+  except ValueError:
+    return raw
+
+
+def _schema_summary(schema: dict[str, Any]) -> str:
+  props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+  required = set(schema.get("required") or [])
+  if not props:
+    return "{}"
+  parts = []
+  for key, spec in list(props.items())[:12]:
+    kind = spec.get("type", "any") if isinstance(spec, dict) else "any"
+    parts.append(f"{key}{'*' if key in required else ''}: {kind}")
+  more = f", +{len(props) - 12} more" if len(props) > 12 else ""
+  return "{" + ", ".join(parts) + more + "}"
