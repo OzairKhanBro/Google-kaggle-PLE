@@ -1,0 +1,11 @@
+[project]
+name = "ple-stamp"
+version = "0.1.0"
+description = "STAMP: self-verifying engineering agent harness for Physical-Engineering's Last Exam"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"
