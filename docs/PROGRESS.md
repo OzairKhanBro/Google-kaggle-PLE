@@ -12,21 +12,22 @@ Status key: [ ] todo, [~] in progress, [x] done
 ## Phase 1 — plan
 - [x] docs/superpowers/specs/2026-12-03-ple-harness-design.md written
 - [x] docs/superpowers/plans/2026-12-03-ple-harness.md written and self-reviewed
+- [x] 2026-12-03 cross-check applied (marked [rev] in plan and spec): state-graph orchestrator, TaskKind, fix-round guard, /tmp accounting, world-task acceptance, single Requirement schema, document graph (A6b), scene-spec compiler (B3b), clause index (B9), toolkit re-weighted to Mech/Elec, B6b/B7a/B7b split
 
 ## Phase 2 — harness implementation
 - [x] A1 scaffold + smoke
 - [x] A2 llm adapter + pricing
-- [ ] A3 tools + agent loop
-- [ ] A4 context compaction
-- [ ] A5 budget/ledger/orchestrator
-- [ ] A6 recon/mirror/inject/vision probe
+- [x] A3 tools + agent loop
+- [x] A4 context compaction
+- [ ] A5 budget/ledger/state-graph orchestrator (+ B1b single Requirement schema)
+- [x] A6 recon/mirror/inject/vision probe
 - [ ] A7 acceptance gate + verifier + finalize
 - [ ] A8 kit check (build/smoke/mcp/cancel) passes locally
-- [x] B1 units/register/selfcheck  - [x] B2 docs_io  - [x] B3 cad  - [ ] B4 structural  - [x] B5 geotech  - [x] B6 electrical  - [ ] B7 mechanical+lcc  - [ ] B8 playbooks
+- [x] B1 units/register/selfcheck  - [x] B2 docs_io  - [x] B3 cad  - [x] B4 structural  - [x] B5 geotech  - [x] B6 electrical  - [x] B7 mechanical+lcc  - [x] B8 playbooks
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [ ] C1 local env (BLOCKERS needing the user: HF gate + HF_TOKEN, Gemini API key, optional Anthropic key for judge, OrbStack running)
-- [ ] C2 ablate/cost/inventory tools  - [ ] C3 classifier + figures
+- [x] C2 ablate/cost/inventory tools  - [x] C3 classifier + figures
 - [ ] D1 inventory + 3-task shakedown  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [ ] D5 case study
 - [ ] E1 writeup draft  - [ ] E2 GitHub repo + kit check ready + Kaggle writeup submitted (user clicks Submit)
 
