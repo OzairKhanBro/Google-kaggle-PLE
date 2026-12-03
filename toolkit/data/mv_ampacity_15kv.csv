@@ -1,0 +1,11 @@
+# PLACEHOLDER - 15 kV class single-conductor copper cable (MV-105 / MV-90 style, shielded, EPR or XLPE), ampacity in A. Column basis: uq_duct = three single conductors in underground electrical ducts, one circuit, rho 90, 20 C earth, 100 % LF, 90 C conductor (NEC Table 310.60(C)(77) style); air = isolated in free air, 40 C ambient, 90 C conductor (NEC Table 310.60(C)(69) style, three single conductors spaced). Values are approximate and must be replaced with the cable manufacturer's published ampacity for the actual installation. placeholder=yes on every row.
+size,cu_90C_uq_duct_A,cu_90C_air_A,cu_105C_air_A,placeholder
+1/0,165,230,,yes
+2/0,190,265,,yes
+3/0,215,310,,yes
+4/0,245,355,,yes
+250,270,395,,yes
+350,325,480,,yes
+500,390,600,,yes
+750,465,760,,yes
+1000,525,880,,yes

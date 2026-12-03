@@ -1,0 +1,10 @@
+# APPROXIMATE duct-bank derating factors (simplified Neher-McGrath). Factor multiplies the single-circuit underground duct ampacity (e.g. NEC Table B.310.15(B)(2)(7) / 310.60(C)(77) basis, rho 90 C-cm/W, 20 C earth, 100 % LF).
+# Columns: n_loaded_ducts = number of loaded ducts in the bank (nominal 7.5 in spacing, 2 rows max), rho_* = soil thermal resistivity in C-cm/W. Values are engineering estimates for screening only, NOT a substitute for a full Neher-McGrath / IEEE 835 calculation. placeholder=yes marks the whole table.
+n_loaded_ducts,rho_60,rho_90,rho_120,placeholder
+1,1.06,1.00,0.94,yes
+2,0.99,0.93,0.87,yes
+3,0.94,0.88,0.82,yes
+4,0.90,0.84,0.78,yes
+6,0.83,0.77,0.71,yes
+9,0.76,0.70,0.64,yes
+12,0.70,0.64,0.58,yes

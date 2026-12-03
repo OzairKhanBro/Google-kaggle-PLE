@@ -1,0 +1,9 @@
+# NEC 2023 Table 250.66 - grounding electrode conductor (GEC) for AC systems. Row applies when the largest ungrounded service-entrance conductor (or equivalent parallel area) is <= max_cu (copper) or <= max_al (aluminum/copper-clad aluminum). Rows ordered ascending; last row is open-ended (max blank).
+max_cu,max_al,gec_cu,gec_al
+2,1/0,8,6
+1/0,3/0,6,4
+3/0,250,4,2
+350,500,2,1/0
+600,900,1/0,3/0
+1100,1750,2/0,4/0
+,,3/0,250

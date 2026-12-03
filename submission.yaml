@@ -1,0 +1,8 @@
+# STAMP: self-verifying engineering agent harness for PLE.
+# Entry metadata read by the evaluator (upstream/ple/docs/submission.md).
+name: stamp
+model_api: google-cloud/gemini-4-neon
+install: bash {src}/install.sh
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  STAMP_EFFORT_BUILD: "medium"
