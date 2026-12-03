@@ -21,3 +21,10 @@ Rules:
 - Keep files focused and under ~600 lines; split if larger.
 - When done, reply with: files created/modified, test command and its output summary (pass/fail counts),
   and any deviation from the plan with the reason.
+
+## Revision note (2026-12-03, later)
+The plan and spec were revised after a cross-check; revised items are marked **[rev]**. The "state on disk"
+remarks inside the plan are stale: A1–A6, B1–B8, C2, C3 are all committed on main. Follow the [rev] text
+where it conflicts with the original. Other agents are working concurrently on other [rev] tasks; touch only
+the files your task names, and prefer the Edit tool (exact match) over whole-file rewrites on shared files
+such as stamp/config.py, stamp/tools.py and stamp/orchestrator.py.
