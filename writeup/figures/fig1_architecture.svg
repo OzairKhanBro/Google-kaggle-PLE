@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1430 640" width="1430" height="640" role="img" aria-labelledby="ttl">
+<title id="ttl">Phase pipeline: Recon, Plan, Skeleton, Build, Verify, Fix, Finalize, across the harness workspace and the task container, with ledger and acceptance gates</title>
+<style>
+:root { --bg:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --line:#898781; --panel:#f4f3ef; --box:#ffffff;
+  --accent:#2a78d6; --gate:#eda100; --fix:#eb6834; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7;
+  --line:#898781; --panel:#242423; --box:#1a1a19; --accent:#3987e5; --gate:#c98500; --fix:#d95926; } }
+.bg { fill:var(--bg); } .panel { fill:var(--panel); stroke:var(--line); stroke-width:1.2; }
+.box { fill:var(--box); stroke:var(--accent); stroke-width:2; } .box.fix { stroke:var(--fix); }
+.gate { fill:var(--gate); stroke:var(--bg); stroke-width:2; }
+.arrow { stroke:var(--ink2); stroke-width:2; fill:none; } .dash { stroke-dasharray:6 4; }
+.t { fill:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:15px; }
+.t.b { font-weight:600; } .t.s { fill:var(--ink2); font-size:12px; } .t.h { font-size:17px; font-weight:600; }
+</style>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink2)"/></marker></defs>
+<rect class="bg" width="1430" height="640"/>
+<rect class="panel" x="40" y="40" width="1350" height="340" rx="14"/>
+<text class="t h" x="60" y="70">Execution context 1: harness workspace (serve process, engineering stack, no task files)</text>
+<text class="t s" x="60" y="90">model loop + toolkit (engcalc, doc_find, numpy / scipy / FEA / CAD libraries) + ledger; budgeted per phase</text>
+<rect class="box" x="70" y="200" width="150" height="70" rx="10"/><text class="t b" x="145.0" y="231" text-anchor="middle">1. Recon</text>
+<line class="arrow" x1="224" y1="235" x2="256" y2="235" marker-end="url(#ah)"/>
+<rect class="box" x="260" y="200" width="150" height="70" rx="10"/><text class="t b" x="335.0" y="231" text-anchor="middle">2. Plan</text>
+<line class="arrow" x1="414" y1="235" x2="446" y2="235" marker-end="url(#ah)"/>
+<rect class="box" x="450" y="200" width="150" height="70" rx="10"/><text class="t b" x="525.0" y="231" text-anchor="middle">3. Skeleton</text>
+<line class="arrow" x1="604" y1="235" x2="636" y2="235" marker-end="url(#ah)"/>
+<rect class="box" x="640" y="200" width="150" height="70" rx="10"/><text class="t b" x="715.0" y="231" text-anchor="middle">4. Build</text>
+<line class="arrow" x1="794" y1="235" x2="826" y2="235" marker-end="url(#ah)"/>
+<rect class="box" x="830" y="200" width="150" height="70" rx="10"/><text class="t b" x="905.0" y="231" text-anchor="middle">5. Verify</text>
+<line class="arrow" x1="984" y1="235" x2="1016" y2="235" marker-end="url(#ah)"/>
+<rect class="box fix" x="1020" y="200" width="150" height="70" rx="10"/><text class="t b" x="1095.0" y="231" text-anchor="middle">6. Fix</text>
+<line class="arrow" x1="1174" y1="235" x2="1206" y2="235" marker-end="url(#ah)"/>
+<rect class="box" x="1210" y="200" width="150" height="70" rx="10"/><text class="t b" x="1285.0" y="231" text-anchor="middle">7. Finalize</text>
+<text class="t s" x="145.0" y="250" text-anchor="middle">inspect task, files,</text><text class="t s" x="145.0" y="263" text-anchor="middle">tools, modalities</text>
+<text class="t s" x="335.0" y="250" text-anchor="middle">requirements ledger</text><text class="t s" x="335.0" y="263" text-anchor="middle">+ approach</text>
+<text class="t s" x="525.0" y="250" text-anchor="middle">stub deliverables</text><text class="t s" x="525.0" y="263" text-anchor="middle">at exact paths</text>
+<text class="t s" x="715.0" y="250" text-anchor="middle">fill in, run code</text><text class="t s" x="715.0" y="263" text-anchor="middle">engineering stack</text>
+<text class="t s" x="905.0" y="250" text-anchor="middle">re-check vs ledger</text><text class="t s" x="905.0" y="263" text-anchor="middle">+ acceptance run</text>
+<text class="t s" x="1095.0" y="250" text-anchor="middle">repair failures</text><text class="t s" x="1095.0" y="263" text-anchor="middle">bounded retries</text>
+<text class="t s" x="1285.0" y="250" text-anchor="middle">final message</text><text class="t s" x="1285.0" y="263" text-anchor="middle">+ summary</text>
+<path class="arrow dash" d="M 1095.0 272 V 310 H 905.0 V 274" marker-end="url(#ah)"/><text class="t s" x="1000.0" y="326" text-anchor="middle">loop while checks fail and budget remains</text>
+<path class="gate" d="M 430.0 164 L 446.0 180 L 430.0 196 L 414.0 180 Z"/><text class="t b" x="430.0" y="138" text-anchor="middle">LEDGER GATE</text><text class="t s" x="430.0" y="154" text-anchor="middle">every requirement owned</text>
+<path class="gate" d="M 1190.0 164 L 1206.0 180 L 1190.0 196 L 1174.0 180 Z"/><text class="t b" x="1190.0" y="138" text-anchor="middle">ACCEPTANCE GATE</text><text class="t s" x="1190.0" y="154" text-anchor="middle">files at paths, constraints met</text>
+<rect class="panel" x="40" y="450" width="1350" height="150" rx="14"/>
+<text class="t h" x="60" y="480">Execution context 2: task container (task files, deliverable paths, grader inputs)</text>
+<text class="t s" x="60" y="500">bash / read_file / write_file run here through the task bridge; deliverables are written here</text>
+<rect class="box" x="70" y="520" width="260" height="56" rx="10"/><text class="t" x="200" y="553" text-anchor="middle">task files (read)</text>
+<rect class="box" x="390" y="520" width="260" height="56" rx="10"/><text class="t" x="520" y="553" text-anchor="middle">deliverables (write)</text>
+<rect class="box" x="710" y="520" width="360" height="56" rx="10"/><text class="t" x="890" y="553" text-anchor="middle">acceptance run against deliverables</text>
+<line class="arrow" x1="715.0" y1="272" x2="715.0" y2="440" marker-end="url(#ah)"/>
+<text class="t s" x="725.0" y="425">tool calls</text>
+<line class="arrow dash" x1="1330" y1="450" x2="1330" y2="272" marker-end="url(#ah)"/>
+<text class="t s" x="1320" y="425" text-anchor="end">command output, file contents</text>
+<text class="t s" x="40" y="625">Fixed order, no model-chosen phases. Dashed: feedback paths. Diamonds: gates that must pass before the next phase starts.</text>
+</svg>
