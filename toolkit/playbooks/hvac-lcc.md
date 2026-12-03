@@ -15,7 +15,7 @@ Comparing HVAC alternatives (chiller plant vs DX, VAV vs DOAS, heat pump vs boil
 
 ## Codes and clauses
 - ASHRAE 90.1-2022: §6.4.1 (minimum efficiencies, Tables 6.8.1-1 to -17), §6.5.1 (economizers), §6.5.3.1 (fan power), §6.5.4 (pumps), §6.5.5 (heat rejection), §6.5.6 (energy recovery); IECC 2021 C403 equivalents.
-- ASHRAE 55 (thermal comfort), 62.1-2022 (ventilation rates, §6), 189.1 where required.
+- ASHRAE 55 (thermal comfort), ASHRAE 62.1-2022 (ventilation rates, §6), ASHRAE 189.1 where required.
 - ASHRAE Handbook—Fundamentals (loads, psychrometrics), HVAC Applications Ch. 38 (owning and operating costs, service life), ASHRAE 90.1 App. G when modeling is required.
 - NIST Handbook 135 (life-cycle costing for federal projects; FEMP discount rates and escalation via NISTIR 85-3273); OMB Circular A-94 for discount rates on federal work.
 - AHRI 550/590 (chiller ratings, IPLV), AHRI 210/240, 340/360 (unitary).

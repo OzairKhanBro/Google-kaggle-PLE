@@ -1,0 +1,1600 @@
+[
+ {
+  "clause_id": "AASHTO LRFD 3.11",
+  "standard": "AASHTO LRFD",
+  "topic": "earth pressures",
+  "functions": [],
+  "playbooks": [
+   "shoring-and-groundwater"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 13.2",
+  "standard": "ACI 318",
+  "topic": "Footing design and settlement",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 13.3",
+  "standard": "ACI 318",
+  "topic": "footings",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 22.5",
+  "standard": "ACI 318",
+  "topic": "Footing design and settlement",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 22.6",
+  "standard": "ACI 318",
+  "topic": "one-way and two-way shear",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement",
+   "memo-writing"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 22.6.5.2",
+  "standard": "ACI 318",
+  "topic": "Constraint register",
+  "functions": [],
+  "playbooks": [
+   "constraint-register"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 22.8",
+  "standard": "ACI 318",
+  "topic": "bearing",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 22.8.3.2",
+  "standard": "ACI 318",
+  "topic": "Concrete bearing strength, ACI 318-19 §22.8.3.2 (Table 22.8.3.2)",
+  "functions": [
+   "structural.concrete_bearing"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ACI 318 7.6",
+  "standard": "ACI 318",
+  "topic": "Footing design and settlement",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 9.6",
+  "standard": "ACI 318",
+  "topic": "minimum steel",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ACI 318 Table 22.5.5.1",
+  "standard": "ACI 318",
+  "topic": "One-way shear strength of nonprestressed concrete, ACI 318-19 Table 22.5.5.1",
+  "functions": [
+   "structural.concrete_one_way_shear"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ACI 318 Table 22.8.3.2",
+  "standard": "ACI 318",
+  "topic": "Concrete bearing strength, ACI 318-19 §22.8.3.2 (Table 22.8.3.2)",
+  "functions": [
+   "structural.concrete_bearing"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "AISC 360 F2",
+  "standard": "AISC 360",
+  "topic": "Nominal flexural strength of a doubly symmetric W-shape bent about its strong axis / compact",
+  "functions": [
+   "structural.steel_beam_flexure"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 11.4",
+  "standard": "ASCE 7",
+  "topic": "site coefficients, S_DS/S_D1",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 11.6",
+  "standard": "ASCE 7",
+  "topic": "Seismic design category per ASCE 7-22 §11.6, Tables 11.6-1 (SDS) and 11.6-2 (SD1)",
+  "functions": [
+   "structural.seismic_design_category"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 11.6-2",
+  "standard": "ASCE 7",
+  "topic": "Seismic design category per ASCE 7-22 §11.6, Tables 11.6-1 (SDS) and 11.6-2 (SD1)",
+  "functions": [
+   "structural.seismic_design_category"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 12.10",
+  "standard": "ASCE 7",
+  "topic": "diaphragm and collector design, §12.10.3 alternative",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.10.3",
+  "standard": "ASCE 7",
+  "topic": "diaphragm and collector design, §12.10.3 alternative",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.12",
+  "standard": "ASCE 7",
+  "topic": "drift",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.13",
+  "standard": "ASCE 7",
+  "topic": "seismic foundation design",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.2",
+  "standard": "ASCE 7",
+  "topic": "Table 12.2-1, R/Ω0/Cd",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.3",
+  "standard": "ASCE 7",
+  "topic": "diaphragm flexibility, irregularities, ρ",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.3.1.1",
+  "standard": "ASCE 7",
+  "topic": "Reactions (lb) at vertical-element lines for a flexible diaphragm (ASCE 7-22 §12.3.1.1)",
+  "functions": [
+   "structural.flexible_diaphragm_reactions"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 12.3.1.2",
+  "standard": "ASCE 7",
+  "topic": "Rigid-diaphragm direct shear: F_i = V*k_i/sum(k), no torsion (ASCE 7-22 §12.3.1.2 context)",
+  "functions": [
+   "structural.shear_wall_loads_by_stiffness"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 12.8",
+  "standard": "ASCE 7",
+  "topic": "ELF: C_s, T_a, vertical distribution, torsion",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path",
+   "memo-writing"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.8.1.1",
+  "standard": "ASCE 7",
+  "topic": "Seismic response coefficient Cs, ASCE 7-22 §12.8.1.1 (Eq. 12.8-2 through 12.8-6)",
+  "functions": [
+   "structural.asce7_seismic_cs"
+  ],
+  "playbooks": [
+   "constraint-register"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 12.8.3",
+  "standard": "ASCE 7",
+  "topic": "Equivalent lateral force vertical distribution, ASCE 7-22 §12.8.3 (Eq. 12.8-11, 12.8-12)",
+  "functions": [
+   "structural.asce7_vertical_distribution"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 2.3",
+  "standard": "ASCE 7",
+  "topic": "strength for concrete design",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement",
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 2.3.1",
+  "standard": "ASCE 7",
+  "topic": "Basic load combinations, ASCE 7-22 §2.3.1/2.3.6 (LRFD) and §2.4.1/2.4.5 (ASD)",
+  "functions": [
+   "structural.load_combinations"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 2.3.6",
+  "standard": "ASCE 7",
+  "topic": "Basic load combinations, ASCE 7-22 §2.3.1/2.3.6 (LRFD) and §2.4.1/2.4.5 (ASD)",
+  "functions": [
+   "structural.load_combinations"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 2.4",
+  "standard": "ASCE 7",
+  "topic": "ASD combinations used for bearing",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement",
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 2.4.1",
+  "standard": "ASCE 7",
+  "topic": "Hydrostatic uplift on a buried slab/structure: U = gamma_w x head x area; / ASCE 7-22 Sec. 2.4.1 / IBC 1807.1 practice, FS >= 1.1 typical",
+  "functions": [
+   "geotech.uplift_check",
+   "structural.load_combinations"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 2.4.5",
+  "standard": "ASCE 7",
+  "topic": "Basic load combinations, ASCE 7-22 §2.3.1/2.3.6 (LRFD) and §2.4.1/2.4.5 (ASD)",
+  "functions": [
+   "structural.load_combinations"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Eq. 12.8-1",
+  "standard": "ASCE 7",
+  "topic": "Seismic base shear V = Cs*W, ASCE 7-22 Eq. 12.8-1. W = effective seismic weight (kip)",
+  "functions": [
+   "structural.asce7_base_shear"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Eq. 12.8-11",
+  "standard": "ASCE 7",
+  "topic": "Equivalent lateral force vertical distribution, ASCE 7-22 §12.8.3 (Eq. 12.8-11, 12.8-12)",
+  "functions": [
+   "structural.asce7_vertical_distribution"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Eq. 12.8-2",
+  "standard": "ASCE 7",
+  "topic": "Seismic response coefficient Cs, ASCE 7-22 §12.8.1.1 (Eq. 12.8-2 through 12.8-6)",
+  "functions": [
+   "structural.asce7_seismic_cs"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Eq. 12.8-8",
+  "standard": "ASCE 7",
+  "topic": "Approximate fundamental period Ta = Ct*hn^x, ASCE 7-22 Eq. 12.8-8 / Table 12.8-2",
+  "functions": [
+   "structural.asce7_approximate_period"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Eq. 26.10-1",
+  "standard": "ASCE 7",
+  "topic": "Velocity pressure qz = 0.00256*Kz*Kzt*Kd*Ke*V^2 (psf), ASCE 7-16 Eq. 26.10-1 / Eq. 26.10-1 is 0.00256*Kz*Kzt*Ke*V^2",
+  "functions": [
+   "structural.wind_qz"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Eq. 27.3-1",
+  "standard": "ASCE 7",
+  "topic": "MWFRS design pressure p = Kd*(q*G*Cp - qi*(GCpi)) (psf), ASCE 7-22 Eq. 27.3-1",
+  "functions": [
+   "structural.wind_design_pressure"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Table 1.5-2",
+  "standard": "ASCE 7",
+  "topic": "Importance factors by risk category, ASCE 7-22 Table 1.5-2",
+  "functions": [
+   "structural.importance_factors"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Table 11.6-1",
+  "standard": "ASCE 7",
+  "topic": "Seismic design category per ASCE 7-22 §11.6, Tables 11.6-1 (SDS) and 11.6-2 (SD1)",
+  "functions": [
+   "structural.seismic_design_category"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASCE 7 Table 12.2-1",
+  "standard": "ASCE 7",
+  "topic": "Table 12.2-1, R/Ω0/Cd",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "ASCE 7 Table 12.8-2",
+  "standard": "ASCE 7",
+  "topic": "Approximate fundamental period Ta = Ct*hn^x, ASCE 7-22 Eq. 12.8-8 / Table 12.8-2",
+  "functions": [
+   "structural.asce7_approximate_period"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASHRAE 189.1",
+  "standard": "ASHRAE 189.1",
+  "topic": "HVAC system selection and life-cycle cost",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 55",
+  "standard": "ASHRAE 55",
+  "topic": "HVAC system selection and life-cycle cost",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 62.1",
+  "standard": "ASHRAE 62.1",
+  "topic": "HVAC system selection and life-cycle cost",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1",
+  "standard": "ASHRAE 90.1",
+  "topic": "Whole-plant kW/ton at a load: chiller kW + (pump and tower fan bhp * 0.7457 / motor_eff) + other, / tons / Electrical device takeoff and quantity schedule",
+  "functions": [
+   "mechanical.annual_energy",
+   "mechanical.plant_kw_per_ton"
+  ],
+  "playbooks": [
+   "device-takeoff",
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.4.1",
+  "standard": "ASHRAE 90.1",
+  "topic": "minimum efficiencies, Tables 6.8.1-1 to -17",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.4.4.1",
+  "standard": "ASHRAE 90.1",
+  "topic": "duct insulation",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.5.1",
+  "standard": "ASHRAE 90.1",
+  "topic": "economizers",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc",
+   "memo-writing"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.5.3.1",
+  "standard": "ASHRAE 90.1",
+  "topic": "fan power",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.5.4",
+  "standard": "ASHRAE 90.1",
+  "topic": "pumps",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.5.5",
+  "standard": "ASHRAE 90.1",
+  "topic": "heat rejection",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 6.5.6",
+  "standard": "ASHRAE 90.1",
+  "topic": "energy recovery",
+  "functions": [],
+  "playbooks": [
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 Table 6.8.1-1",
+  "standard": "ASHRAE 90.1",
+  "topic": "Constraint register",
+  "functions": [],
+  "playbooks": [
+   "constraint-register",
+   "hvac-lcc"
+  ]
+ },
+ {
+  "clause_id": "ASTM A572",
+  "standard": "ASTM A572",
+  "topic": "Shoring and groundwater control",
+  "functions": [],
+  "playbooks": [
+   "shoring-and-groundwater"
+  ]
+ },
+ {
+  "clause_id": "ASTM B88",
+  "standard": "ASTM B88",
+  "topic": "Inside diameter (in) for a nominal pipe size: steel = ASME B36.10 sch 40, copper = ASTM B88 Type L",
+  "functions": [
+   "mechanical.pipe_inside_diameter_in"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASTM D2321",
+  "standard": "ASTM D2321",
+  "topic": "Site and civil model (IFC) authoring",
+  "functions": [],
+  "playbooks": [
+   "site-model-ifc"
+  ]
+ },
+ {
+  "clause_id": "ASTM D6938",
+  "standard": "ASTM D6938",
+  "topic": "Field compaction acceptance against a Proctor reference (ASTM D698 / D1557 max dry density;",
+  "functions": [
+   "geotech.proctor_acceptance"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "ASTM D698",
+  "standard": "ASTM D698",
+  "topic": "Field compaction acceptance against a Proctor reference (ASTM D698 / D1557 max dry density; / Earthwork and compaction acceptance",
+  "functions": [
+   "geotech.proctor_acceptance"
+  ],
+  "playbooks": [
+   "earthwork-acceptance"
+  ]
+ },
+ {
+  "clause_id": "ASTM E119",
+  "standard": "ASTM E119",
+  "topic": "Fire modelling (CFD) and fire test review",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "ASTM E2074",
+  "standard": "ASTM E2074",
+  "topic": "Fire modelling (CFD) and fire test review",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "ASTM E84",
+  "standard": "ASTM E84",
+  "topic": "Fire modelling (CFD) and fire test review",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC 1004",
+  "standard": "IBC",
+  "topic": "occupant load",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC 1017",
+  "standard": "IBC",
+  "topic": "travel distance",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC 104.11",
+  "standard": "IBC",
+  "topic": "alternative methods",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC 107.4",
+  "standard": "IBC",
+  "topic": "amended construction documents must be submitted for review",
+  "functions": [],
+  "playbooks": [
+   "drawing-revision-package"
+  ]
+ },
+ {
+  "clause_id": "IBC 1604.3",
+  "standard": "IBC",
+  "topic": "deflection",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "IBC 1605",
+  "standard": "IBC",
+  "topic": "combinations",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "IBC 1613",
+  "standard": "IBC",
+  "topic": "earthquake loads, references ASCE 7",
+  "functions": [],
+  "playbooks": [
+   "lateral-load-path"
+  ]
+ },
+ {
+  "clause_id": "IBC 1705.6",
+  "standard": "IBC",
+  "topic": "Earthwork and compaction acceptance",
+  "functions": [],
+  "playbooks": [
+   "earthwork-acceptance"
+  ]
+ },
+ {
+  "clause_id": "IBC 1803",
+  "standard": "IBC",
+  "topic": "geotech investigation",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "IBC 1803.5.7",
+  "standard": "IBC",
+  "topic": "excavations and dewatering in geotech reports",
+  "functions": [],
+  "playbooks": [
+   "shoring-and-groundwater"
+  ]
+ },
+ {
+  "clause_id": "IBC 1804",
+  "standard": "IBC",
+  "topic": "excavation, grading, fill",
+  "functions": [],
+  "playbooks": [
+   "earthwork-acceptance",
+   "site-model-ifc"
+  ]
+ },
+ {
+  "clause_id": "IBC 1804.4",
+  "standard": "IBC",
+  "topic": "site grading; 5% for 10 ft or alternatives",
+  "functions": [],
+  "playbooks": [
+   "site-model-ifc"
+  ]
+ },
+ {
+  "clause_id": "IBC 1804.6",
+  "standard": "IBC",
+  "topic": "compacted fill material, controlled fill per geotech report",
+  "functions": [],
+  "playbooks": [
+   "earthwork-acceptance"
+  ]
+ },
+ {
+  "clause_id": "IBC 1806",
+  "standard": "IBC",
+  "topic": "presumptive bearing, Table 1806.2",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement",
+   "memo-writing"
+  ]
+ },
+ {
+  "clause_id": "IBC 1806.2",
+  "standard": "IBC",
+  "topic": "Constraint register",
+  "functions": [],
+  "playbooks": [
+   "constraint-register"
+  ]
+ },
+ {
+  "clause_id": "IBC 1807.1",
+  "standard": "IBC",
+  "topic": "Hydrostatic uplift on a buried slab/structure: U = gamma_w x head x area; / ASCE 7-22 Sec. 2.4.1 / IBC 1807.1 practice, FS >= 1.1 typical",
+  "functions": [
+   "geotech.uplift_check"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "IBC 1807.2",
+  "standard": "IBC",
+  "topic": "retaining walls",
+  "functions": [],
+  "playbooks": [
+   "shoring-and-groundwater"
+  ]
+ },
+ {
+  "clause_id": "IBC 1808",
+  "standard": "IBC",
+  "topic": "Footing design and settlement",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "IBC 1808.3.1",
+  "standard": "IBC",
+  "topic": "load combinations for foundations",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "IBC 1809",
+  "standard": "IBC",
+  "topic": "foundations, shallow",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "IBC 1809.4",
+  "standard": "IBC",
+  "topic": "frost depth",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "IBC 3304",
+  "standard": "IBC",
+  "topic": "excavation and fill",
+  "functions": [],
+  "playbooks": [
+   "shoring-and-groundwater"
+  ]
+ },
+ {
+  "clause_id": "IBC 909",
+  "standard": "IBC",
+  "topic": "smoke control, §909.8 exhaust method, §909.4 analysis",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC 909.4",
+  "standard": "IBC",
+  "topic": "smoke control, §909.8 exhaust method, §909.4 analysis",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC 909.8",
+  "standard": "IBC",
+  "topic": "smoke control, §909.8 exhaust method, §909.4 analysis",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IBC Table 1705.6",
+  "standard": "IBC",
+  "topic": "special inspections for soils",
+  "functions": [],
+  "playbooks": [
+   "earthwork-acceptance"
+  ]
+ },
+ {
+  "clause_id": "IBC Table 1806.2",
+  "standard": "IBC",
+  "topic": "presumptive bearing, Table 1806.2",
+  "functions": [],
+  "playbooks": [
+   "footing-design-and-settlement"
+  ]
+ },
+ {
+  "clause_id": "IEEE 1185",
+  "standard": "IEEE 1185",
+  "topic": "Medium-voltage conveyance (cable, duct bank, and switchgear path)",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "IEEE 141",
+  "standard": "IEEE 141",
+  "topic": "Three-phase bolted fault current (A rms symmetrical) at a bus: I = V_LL / (sqrt(3) * |Z_src + Z_cable|) / Low-voltage cable and feeder sizing",
+  "functions": [
+   "electrical.short_circuit_at_bus"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "IEEE 1547",
+  "standard": "IEEE 1547",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "IEEE 1547.1",
+  "standard": "IEEE 1547.1",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "IEEE 3002",
+  "standard": "IEEE 3002",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "IEEE 400.2",
+  "standard": "IEEE 400.2",
+  "topic": "Medium-voltage conveyance (cable, duct bank, and switchgear path)",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "IEEE 519",
+  "standard": "IEEE 519",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "IEEE 575",
+  "standard": "IEEE 575",
+  "topic": "Medium-voltage conveyance (cable, duct bank, and switchgear path)",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "IEEE 835",
+  "standard": "IEEE 835",
+  "topic": "APPROXIMATE duct-bank derating factor (simplified Neher-McGrath screening) / Medium-voltage conveyance (cable, duct bank, and switchgear path)",
+  "functions": [
+   "electrical.duct_bank_derating"
+  ],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "IFC",
+  "standard": "IFC",
+  "topic": "Fire modelling (CFD) and fire test review",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "IMC 602",
+  "standard": "IMC",
+  "topic": "plenum materials",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "IMC 603",
+  "standard": "IMC",
+  "topic": "duct installation",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "IPC 305",
+  "standard": "IPC",
+  "topic": "protection",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "IPC 312",
+  "standard": "IPC",
+  "topic": "tests and inspections",
+  "functions": [],
+  "playbooks": [
+   "piping-flush-mop"
+  ]
+ },
+ {
+  "clause_id": "IPC 610",
+  "standard": "IPC",
+  "topic": "disinfection of potable water, AWWA C651/C652 chlorination and flushing",
+  "functions": [],
+  "playbooks": [
+   "piping-flush-mop"
+  ]
+ },
+ {
+  "clause_id": "IPC 704",
+  "standard": "IPC",
+  "topic": "drainage slope: 1/4 in/ft ≤ 2.5 in; 1/8 in/ft for 3–6 in",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "IPC Table 921.3.1",
+  "standard": "IPC",
+  "topic": "hydronic supports, Table 921.3.1A spans",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "NEC 110.14(C)",
+  "standard": "NEC",
+  "topic": "termination temperature",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 110.26",
+  "standard": "NEC",
+  "topic": "working space 3–4 ft depth, 30 in width, 6.5 ft height",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "NEC 110.31",
+  "standard": "NEC",
+  "topic": "Medium-voltage conveyance (cable, duct bank, and switchgear path)",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 110.34",
+  "standard": "NEC",
+  "topic": "enclosures and clearances",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 110.9",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 210.19",
+  "standard": "NEC",
+  "topic": "Minimum conductor/OCPD ampacity: 125 % of continuous + 100 % of noncontinuous load (NEC 210.19(A), 215.2(A), 215.3)",
+  "functions": [
+   "electrical.continuous_load_A"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 210.20",
+  "standard": "NEC",
+  "topic": "branch circuits",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 210.52",
+  "standard": "NEC",
+  "topic": "dwelling receptacle spacing, used to sanity-check counts",
+  "functions": [],
+  "playbooks": [
+   "device-takeoff"
+  ]
+ },
+ {
+  "clause_id": "NEC 210.70",
+  "standard": "NEC",
+  "topic": "lighting outlets",
+  "functions": [],
+  "playbooks": [
+   "device-takeoff"
+  ]
+ },
+ {
+  "clause_id": "NEC 210.8",
+  "standard": "NEC",
+  "topic": "GFCI locations",
+  "functions": [],
+  "playbooks": [
+   "device-takeoff"
+  ]
+ },
+ {
+  "clause_id": "NEC 215.2",
+  "standard": "NEC",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 215.2(A)",
+  "standard": "NEC",
+  "topic": "voltage drop recommendations",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 215.3",
+  "standard": "NEC",
+  "topic": "feeders",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 230.71",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 240.21",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 240.4",
+  "standard": "NEC",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 240.4(B)",
+  "standard": "NEC",
+  "topic": "Maximum OCPD protecting a conductor, NEC 240.4(B)/(C): next size up permitted only up to 800 A",
+  "functions": [
+   "electrical.ocpd_for_conductor"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC 240.6",
+  "standard": "NEC",
+  "topic": "OCPD",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 240.6(A)",
+  "standard": "NEC",
+  "topic": "Standard rating per NEC 240.6(A): next size >= I_A, or the largest size <= I_A when ``next_size_up=False``",
+  "functions": [
+   "electrical.standard_ocpd"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC 250.122",
+  "standard": "NEC",
+  "topic": "EGC",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 250.184",
+  "standard": "NEC",
+  "topic": "shield grounding",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 300.4",
+  "standard": "NEC",
+  "topic": "protection",
+  "functions": [],
+  "playbooks": [
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "NEC 300.50",
+  "standard": "NEC",
+  "topic": "underground installations over 1,000 V, Table 300.50 cover",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 305",
+  "standard": "NEC",
+  "topic": "general requirements over 1,000 V",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.10(C)",
+  "standard": "NEC",
+  "topic": "Medium-voltage conveyance (cable, duct bank, and switchgear path)",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.10(G)",
+  "standard": "NEC",
+  "topic": "Parallel sets per NEC 310.10(G): 1/0 AWG and larger only, same size/material/length/insulation",
+  "functions": [
+   "electrical.parallel_conductors"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.12",
+  "standard": "NEC",
+  "topic": "dwelling services",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.14",
+  "standard": "NEC",
+  "topic": "Allowable ampacity per NEC 310.14 / 310.15 with 110.14(C) termination limit",
+  "functions": [
+   "electrical.ampacity"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC 310.15",
+  "standard": "NEC",
+  "topic": "Allowable ampacity per NEC 310.14 / 310.15 with 110.14(C) termination limit",
+  "functions": [
+   "electrical.ampacity"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC 310.15(C)(1)",
+  "standard": "NEC",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.15(E)",
+  "standard": "NEC",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.16",
+  "standard": "NEC",
+  "topic": "Constraint register",
+  "functions": [],
+  "playbooks": [
+   "constraint-register",
+   "memo-writing"
+  ]
+ },
+ {
+  "clause_id": "NEC 310.60",
+  "standard": "NEC",
+  "topic": "APPROXIMATE duct-bank derating factor (simplified Neher-McGrath screening) / NEC Annex B / 310.60(C",
+  "functions": [
+   "electrical.duct_bank_derating",
+   "electrical.mv_ampacity"
+  ],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC 406.9",
+  "standard": "NEC",
+  "topic": "Electrical device takeoff and quantity schedule",
+  "functions": [],
+  "playbooks": [
+   "device-takeoff"
+  ]
+ },
+ {
+  "clause_id": "NEC 430.22",
+  "standard": "NEC",
+  "topic": "Single motor branch-circuit conductor ampacity: 125 % of the Table 430.248/250 full-load current (NEC 430.22)",
+  "functions": [
+   "electrical.motor_branch_conductor_A"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 430.24",
+  "standard": "NEC",
+  "topic": "Feeder supplying several motors: 125 % of the largest FLC + sum of the others + other loads (NEC 430.24)",
+  "functions": [
+   "electrical.motor_feeder_conductor_A"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 430.52",
+  "standard": "NEC",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 450.3",
+  "standard": "NEC",
+  "topic": "Full-load amperes: kVA*1000 / (sqrt(3) V) for 3-phase, kVA*1000 / V for single-phase (NEC 450.3 basis)",
+  "functions": [
+   "electrical.transformer_fla"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC 690",
+  "standard": "NEC",
+  "topic": "690.8, 690.9, 690.11, 690.12, 690.13",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 705",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 705.13",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 705.28",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 705.30",
+  "standard": "NEC",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC 706",
+  "standard": "NEC",
+  "topic": "ESS",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NEC Table 250.122",
+  "standard": "NEC",
+  "topic": "Minimum equipment grounding conductor, NEC Table 250.122 (wire type), by OCPD rating ahead of the equipment",
+  "functions": [
+   "electrical.egc_size"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 250.66",
+  "standard": "NEC",
+  "topic": "Grounding electrode conductor, NEC Table 250.66, by largest ungrounded service-entrance conductor",
+  "functions": [
+   "electrical.gec_size"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 300.50",
+  "standard": "NEC",
+  "topic": "underground installations over 1,000 V, Table 300.50 cover",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NEC Table 310.15(B)(1)",
+  "standard": "NEC",
+  "topic": "Low-voltage cable and feeder sizing",
+  "functions": [],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC Table 310.15(B)(1)(1)",
+  "standard": "NEC",
+  "topic": "Temperature correction factor, NEC Table 310.15(B)(1)(1) (30 C basis)",
+  "functions": [
+   "electrical.ambient_correction_factor"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 310.15(C)(1)",
+  "standard": "NEC",
+  "topic": "Adjustment factor for more than three current-carrying conductors, NEC Table 310.15(C)(1)",
+  "functions": [
+   "electrical.bundling_adjustment_factor"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 310.16",
+  "standard": "NEC",
+  "topic": "Base ampacity from NEC Table 310.16 (A), 30 C ambient, <= 3 CCC in raceway / Low-voltage cable and feeder sizing",
+  "functions": [
+   "electrical.ampacity_table"
+  ],
+  "playbooks": [
+   "lv-cable-sizing"
+  ]
+ },
+ {
+  "clause_id": "NEC Table 310.60(C)(67)",
+  "standard": "NEC",
+  "topic": "ampacities over 2,000 V; Tables 310.60(C",
+  "functions": [],
+  "playbooks": [
+   "mv-conveyance"
+  ]
+ },
+ {
+  "clause_id": "NFPA 101",
+  "standard": "NFPA 101",
+  "topic": "Electrical device takeoff and quantity schedule",
+  "functions": [],
+  "playbooks": [
+   "device-takeoff"
+  ]
+ },
+ {
+  "clause_id": "NFPA 101 5.2",
+  "standard": "NFPA 101",
+  "topic": "performance-based option, §5.2–5.8",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "NFPA 13",
+  "standard": "NFPA 13",
+  "topic": "Fire modelling (CFD) and fire test review",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review",
+   "mep-routing-ifc",
+   "piping-flush-mop"
+  ]
+ },
+ {
+  "clause_id": "NFPA 13 10.2",
+  "standard": "NFPA 13",
+  "topic": "Engineering memo and report writing",
+  "functions": [],
+  "playbooks": [
+   "memo-writing"
+  ]
+ },
+ {
+  "clause_id": "NFPA 13 10.2.4",
+  "standard": "NFPA 13",
+  "topic": "Constraint register",
+  "functions": [],
+  "playbooks": [
+   "constraint-register"
+  ]
+ },
+ {
+  "clause_id": "NFPA 25",
+  "standard": "NFPA 25",
+  "topic": "Piping flushing, cleaning, and method of procedure",
+  "functions": [],
+  "playbooks": [
+   "piping-flush-mop"
+  ]
+ },
+ {
+  "clause_id": "NFPA 70",
+  "standard": "NFPA 70",
+  "topic": "Division 26 specification review and editing",
+  "functions": [],
+  "playbooks": [
+   "division-26-specs",
+   "mep-routing-ifc"
+  ]
+ },
+ {
+  "clause_id": "NFPA 70E",
+  "standard": "NFPA 70E",
+  "topic": "Division 26 specification review and editing",
+  "functions": [],
+  "playbooks": [
+   "division-26-specs"
+  ]
+ },
+ {
+  "clause_id": "NFPA 72",
+  "standard": "NFPA 72",
+  "topic": "Electrical device takeoff and quantity schedule",
+  "functions": [],
+  "playbooks": [
+   "device-takeoff",
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "NFPA 855",
+  "standard": "NFPA 855",
+  "topic": "Utility interconnection review (DER and service)",
+  "functions": [],
+  "playbooks": [
+   "interconnection-review"
+  ]
+ },
+ {
+  "clause_id": "NFPA 92",
+  "standard": "NFPA 92",
+  "topic": "Fire modelling (CFD) and fire test review",
+  "functions": [],
+  "playbooks": [
+   "fire-cfd-review"
+  ]
+ },
+ {
+  "clause_id": "OSHA 1910.1200",
+  "standard": "OSHA 1910",
+  "topic": "hazcom",
+  "functions": [],
+  "playbooks": [
+   "piping-flush-mop"
+  ]
+ },
+ {
+  "clause_id": "OSHA 1910.146",
+  "standard": "OSHA 1910",
+  "topic": "Piping flushing, cleaning, and method of procedure",
+  "functions": [],
+  "playbooks": [
+   "piping-flush-mop"
+  ]
+ },
+ {
+  "clause_id": "OSHA 1926",
+  "standard": "OSHA 1926",
+  "topic": "Shoring and groundwater control",
+  "functions": [],
+  "playbooks": [
+   "shoring-and-groundwater"
+  ]
+ }
+]
