@@ -14,7 +14,6 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -82,7 +81,11 @@ def patched_submission(path: pathlib.Path, model: str, stamp_env: dict[str, str]
   """Rewrites `path` for one run and always restores the original (also on SIGINT/SIGTERM)."""
   original = path.read_bytes()
   backup = path.with_name(path.name + ".ablate-bak")
-  shutil.copyfile(path, backup)
+  try:
+    with backup.open("xb") as file:
+      file.write(original)
+  except FileExistsError:
+    raise SystemExit("Another ablation is active, or its submission backup needs recovery.")
 
   def restore() -> None:
     path.write_bytes(original)

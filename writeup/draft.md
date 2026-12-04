@@ -12,7 +12,7 @@ An integration test exposed a failure in the ledger's update path. The builder r
 
 ## Engineering reasoning
 
-For the LV cable sizing case, reconstruct the model's path from source values to conductor selection. Follow the load and circuit assumptions, ampacity and adjustment factors, voltage drop, overcurrent protection and the evidence recorded against each limit. Compare each decision with the order a practicing engineer would check it. Cite the task files, deliverable and tool outputs from the selected run.
+For the LV cable-sizing case, reconstruct the model's path from source values to conductor selection. Compare each decision with the order a practicing engineer would check it. Tie the walkthrough to the project-specific criteria, voltage-drop chain, duct-bank mutual heating, and reconciliation of the deliverables. [Case-study checklist](case-study.md)
 
 ## Cross-model performance
 

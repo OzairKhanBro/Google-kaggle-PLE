@@ -12,6 +12,7 @@ r2,E2,neon,t1,0,0.55,1,0,1,6.0,10,done,ok
 r3,E3,neon,t1,0,0.62,1,0,1,12.0,10,done,ok
 r4,E4,neon,t1,0,0.63,1,0,1,30.0,10,done,ok
 r5,E1,hydrogen,t1,0,0.20,1,0,1,3.0,10,done,ok
+r6,E1,hydrogen,t1,0,0,0,0,0,0,0,evaluator error,unmeasured
 """
 FAILURES = """run,task,trial,score,label,source,reason
 r,t1,0,0.0,no_deliverable,fallback,
@@ -51,6 +52,8 @@ def test_pareto_figure(tmp_path):
   assert all(p.stat().st_size > 1000 for p in paths)
   front = figures.pareto_frontier(figures.pareto_points(led))
   assert [p["config"] for p in front] == ["E1", "E2", "E3", "E4"]
+  local = next(p for p in figures.pareto_points(led) if p["model"] == "hydrogen")
+  assert local["score"] == 0.20 and local["n"] == 1
 
 
 def test_failures_figure(tmp_path):

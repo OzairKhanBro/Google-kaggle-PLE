@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 *.pyc
 .env
+submission.yaml.ablate-bak
 toolkit/wheels/
 runs/
 # artifacts/ is committed on purpose (final submission); do not ignore it.

@@ -81,7 +81,10 @@ def pareto_points(ledger: pathlib.Path) -> list[dict]:
   trials: dict[tuple, dict] = defaultdict(lambda: defaultdict(list))
   with ledger.open(newline="", encoding="utf-8") as f:
     for r in csv.DictReader(f):
-      trials[(r["config"], r["model"])][r["trial"]].append((float(r["score"]), float(r["usd"] or 0)))
+      if r.get("failure_class") == "unmeasured":
+        continue
+      trial = r["trial"] if r["trial"].isdigit() else r["run"]
+      trials[(r["config"], r["model"])][(r["run"], trial)].append((float(r["score"]), float(r["usd"] or 0)))
   pts = []
   for (cfg, mdl), by_trial in trials.items():
     sc = [statistics.fmean(s for s, _ in v) for v in by_trial.values()]

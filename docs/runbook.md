@@ -16,6 +16,7 @@ The corrected local check passed build, model, listen, smoke, MCP, and cancellat
 ## Dev tasks
 
 Install the evaluator with `uv tool install harbor==0.20.0 --with websockets`.
+On Apple Silicon, set `DOCKER_DEFAULT_PLATFORM=linux/amd64` for the dev run. If Harbor cached an ARM64 egress sidecar, use the tag and Dockerfile path shown in its job log to rebuild that helper with `docker build --platform linux/amd64` before retrying.
 
 Accept the dataset gate and set a read token as `HF_TOKEN` in the ignored `.env`. [PLE dev dataset](https://huggingface.co/datasets/google/physical-engineerings-last-exam)
 
