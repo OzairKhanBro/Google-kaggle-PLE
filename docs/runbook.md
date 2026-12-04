@@ -1,0 +1,39 @@
+# Run STAMP locally
+
+Run these commands from the repository root.
+
+```sh
+bash tools/setup_env.sh
+.venv/bin/python -m pytest
+.venv/bin/python tools/build_clause_index.py --check
+KIT_LOCAL_MODEL=gemma4:26b bash tools/kit.sh
+```
+
+Start OrbStack and Ollama first. The local check uses the installed `gemma4:26b` model and a temporary copy of the entry. The submission manifest in the repository selects `google-cloud/gemini-4-neon`. See `docs/PROGRESS.md` for the latest kit stage results.
+
+The first rebuilt bundle with the repaired wheel download step took 290 seconds and measured 641 MiB compressed. The build log records 209 MiB of task-container wheels across CPython 3.10–3.13. The kit limit is 30 minutes and 2 GiB.
+
+## Dev tasks
+
+Install the evaluator with `uv tool install harbor==0.20.0 --with websockets`.
+
+Accept the dataset gate and set a read token as `HF_TOKEN` in the ignored `.env`. [PLE dev dataset](https://huggingface.co/datasets/google/physical-engineerings-last-exam)
+
+Use a local judge for rubric tasks by setting `JUDGE_BASE_URL=http://localhost:11434/v1`, a nonempty local `JUDGE_API_KEY`, and `JUDGE_MODEL=gemma4:26b` in `.env`. Record the model and judge settings in the writeup.
+
+```sh
+.venv/bin/python tools/inventory.py --model openai-compatible/gemma4:26b \
+  --model-base-url http://localhost:11434/v1
+.venv/bin/python tools/ablate.py --config full --tasks lv-cable-sizing \
+  --model openai-compatible/gemma4:26b --model-base-url http://localhost:11434/v1
+```
+
+The inventory skips harness model calls. The upstream evaluator still requires a judge for rubric tasks. The ablation runner writes each independent repeat to its own directory under `~/.cache/plebench/stamp-experiments`, uses one attempt per task, and preserves any existing entry artifacts. Review `runs/ledger.csv` and sample trajectories before expanding the task set.
+
+Export the selected full run after reviewing its results and artifacts. The entry must pass the kit checks with the final model and contain the exported artifacts at the commit cited in the Kaggle writeup.
+
+```sh
+cd upstream/ple
+uv run python -m kit artifacts ../.. --from /absolute/path/to/selected-run
+uv run python -m kit check ../.. --cancel-test
+```

@@ -19,23 +19,23 @@ Status key: [ ] todo, [~] in progress, [x] done
 - [x] A2 llm adapter + pricing
 - [x] A3 tools + agent loop
 - [x] A4 context compaction
-- [ ] A5 budget/ledger/state-graph orchestrator (+ B1b single Requirement schema)
+- [x] A5 budget/ledger/state-graph orchestrator (+ B1b single Requirement schema)
 - [x] A6 recon/mirror/inject/vision probe
 - [x] A7 acceptance gate + verifier + finalize (incl. [rev] world acceptance, verdict tool)
-- [~] A5-rev state graph GRAPH, TaskKind, measured fix-round guard, B1b Requirement schema
-- [~] A6-rev streaming mirror at $HOME/ws + A6b document graph + doc_find
+- [x] A5-rev state graph GRAPH, TaskKind, measured fix-round guard, B1b Requirement schema
+- [x] A6-rev streaming mirror at $HOME/ws + A6b document graph + doc_find
 - [x] Core code review (docs/reviews/2026-12-03-core-review.md)
-- [ ] A9 fix review findings M1-M7 + minors (B1 via A6-rev, M8 via A7) after current wave lands
-- [~] A8 kit check (build/smoke/mcp/cancel) passes locally with Ollama model
+- [x] A9 address core review findings and Astra integration review. Short phases reserve a proportional wrap-up window and the subprocess tool enforces the remaining phase budget.
+- [~] A8 local Ollama kit check. Initial build, model and listen passed (290 s, 641 MiB). Smoke exposed missing original instructions in the model prompts. Fixed planner, builder and verifier prompts and added regression coverage. Retest running.
 - [x] B1 units/register/selfcheck  - [x] B2 docs_io  - [x] B3 cad  - [x] B4 structural  - [x] B5 geotech  - [x] B6 electrical  - [x] B7 mechanical+lcc  - [x] B8 playbooks
-- [~] B3b scene compiler/cad_graph/cad_render/dxf_ops  - [~] B6b electrical depth  - [~] B7a/B7b mechanical depth + energy.py  - [x] B8-rev taxonomy index + B9 clause index
-- [ ] C2-rev configs docgraph.env, full-1-fix-round.env  - [ ] C3-rev fig1 generated from orchestrator.GRAPH
+- [x] B3b scene compiler/cad_graph/cad_render/dxf_ops  - [x] B6b electrical depth  - [x] B7a/B7b mechanical depth + energy.py  - [x] B8-rev taxonomy index + B9 clause index
+- [x] C2-rev configs docgraph.env, full-1-fix-round.env  - [x] C3-rev fig1 generated from orchestrator.GRAPH
 
 ## Phase 3 — eval infra, experiments, writeup, submission
-- [ ] C1 local env (BLOCKERS needing the user: HF gate + HF_TOKEN, Gemini API key, optional Anthropic key for judge, OrbStack running)
+- [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.
 - [x] C2 ablate/cost/inventory tools  - [x] C3 classifier + figures
-- [ ] D1 inventory + 3-task shakedown  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [ ] D5 case study
-- [ ] E1 writeup draft  - [ ] E2 GitHub repo + kit check ready + Kaggle writeup submitted (user clicks Submit)
+- [~] D1 inventory + shakedown. First LV cable-sizing run is downloading the official task at dataset revision `9ca4de831267` for Ollama and a local judge.  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [ ] D5 case study
+- [~] E1 preliminary writeup at `writeup/draft.md`. Scores, two figures and the case study depend on dev runs.  - [ ] E2 GitHub repo + kit check ready + Kaggle writeup submitted (user clicks Submit)
 
 ## Notes for resumption
 If this session is resumed by the scheduled "PLE continue" task: read this file, read the plan, continue

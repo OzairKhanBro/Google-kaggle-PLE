@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import datetime
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -20,6 +21,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+RUNS_DIR = pathlib.Path.home() / ".cache" / "plebench" / "stamp-experiments"
 sys.path.insert(0, str(ROOT))
 from tools import cost  # noqa: E402
 
@@ -61,13 +63,15 @@ def patch_submission(text: str, model: str, stamp_env: dict[str, str]) -> str:
         env[m.group(1)] = m.group(2).strip("'\"")
       continue
     in_env = False
-    if not re.match(r"model_api:", line):
+    if not re.match(r"(?:model_api|model_base_url):", line):
       kept.append(line)
   for k, v in stamp_env.items():
     if not k.startswith("STAMP_") or "${" in v or "\n" in v:
       raise SystemExit(f"config variable not allowed in submission env: {k}")
     env[k] = v
   kept.append(f"model_api: {model}")
+  if model.startswith("openai-compatible/"):
+    kept.append("model_base_url: https://llm.example.org/v1")
   kept.append("env:")
   kept += [f"  {k}: {json.dumps(v)}" for k, v in env.items()]
   return "\n".join(kept) + "\n"
@@ -99,7 +103,8 @@ def patched_submission(path: pathlib.Path, model: str, stamp_env: dict[str, str]
 
 def run_env(env_path: pathlib.Path) -> dict[str, str]:
   """Returns the keys of `env_path` that eval/run.py itself needs (for `--env-file`)."""
-  return {k: v for k, v in parse_env(env_path).items() if k in MODEL_KEYS or k.startswith("JUDGE_")}
+  values = {**os.environ, **{k: v for k, v in parse_env(env_path).items() if v}}
+  return {k: v for k, v in values.items() if v and (k in MODEL_KEYS or k.startswith("JUDGE_"))}
 
 
 def config_env(config: str) -> dict[str, str]:
@@ -115,10 +120,10 @@ def run_name(config: str, model: str, stamp: str) -> str:
   return f"stamp-{config}-{model.rsplit('/', 1)[-1]}-{stamp}"
 
 
-def build_command(tasks: str, trials: int, env_file: str, out: pathlib.Path, base_url: str = "") -> list[str]:
+def build_command(tasks: str, parallel: int, env_file: str, out: pathlib.Path, base_url: str = "") -> list[str]:
   """Returns the eval/run.py command (run with cwd upstream/ple)."""
-  cmd = ["uv", "run", "python", "eval/run.py", str(ROOT), "--trials", str(trials),
-         "--env-file", env_file, "--out", str(out)]
+  cmd = ["uv", "run", "python", "eval/run.py", str(ROOT), "--trials", str(parallel),
+         "--attempts", "1", "--no-export", "--env-file", env_file, "--out", str(out)]
   if tasks:
     cmd += ["--tasks", tasks]
   if base_url:
@@ -130,18 +135,27 @@ def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   ap.add_argument("--config", required=True)
   ap.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
-  ap.add_argument("--trials", type=int, default=1)
+  ap.add_argument("--trials", type=int, default=1, help="independent repeats of the selected task set")
+  ap.add_argument("--parallel", type=int, default=1, help="concurrent tasks per repeat")
   ap.add_argument("--model", required=True)
-  ap.add_argument("--out", type=pathlib.Path, default=ROOT / "runs")
+  ap.add_argument("--out", type=pathlib.Path, default=RUNS_DIR, help="run directory outside the entry")
   ap.add_argument("--env", type=pathlib.Path, default=ROOT / ".env", help="user env with model keys")
   ap.add_argument("--model-base-url", default="", help="local models only")
   ap.add_argument("--dry-run", action="store_true")
   a = ap.parse_args(argv)
+  if a.trials < 1 or a.parallel < 1:
+    ap.error("--trials and --parallel must be positive")
+  if a.model.startswith("openai-compatible/") and not a.model_base_url:
+    ap.error("local openai-compatible models require --model-base-url")
 
   env = run_env(a.env)
+  if a.model.startswith("openai-compatible/") and not (env.get("MODEL_API_KEY") or env.get("OPENAI_API_KEY")):
+    env["MODEL_API_KEY"] = "local-model"
   stamp_env = config_env(a.config)
   stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
   out = (a.out if a.out.is_absolute() else pathlib.Path.cwd() / a.out).resolve() / run_name(a.config, a.model, stamp)
+  if out.is_relative_to(ROOT):
+    ap.error("--out must be outside the submission directory")
   upstream = ROOT / "upstream" / "ple"
   sub = ROOT / "submission.yaml"
 
@@ -149,19 +163,24 @@ def main(argv: list[str] | None = None) -> int:
     env_file = pathlib.Path(tmp) / "run.env"
     env_file.write_text("".join(f"{k}={v}\n" for k, v in env.items()), encoding="utf-8")
     env_file.chmod(0o600)
-    cmd = build_command(a.tasks, a.trials, str(env_file), out, a.model_base_url)
+    outputs = [out] if a.trials == 1 else [out.with_name(f"{out.name}-r{i}") for i in range(1, a.trials + 1)]
+    cmds = [build_command(a.tasks, a.parallel, str(env_file), target, a.model_base_url) for target in outputs]
     if a.dry_run:
-      # keys are never printed: show the file's names only
-      print(f"cd {upstream}\n" + " ".join(cmd) + f"\n# --env-file names: {', '.join(sorted(env))}")
+      print(f"cd {upstream}\n" + "\n".join(" ".join(cmd) for cmd in cmds)
+            + f"\n# --env-file names: {', '.join(sorted(env))}")
       print("# patched submission.yaml:\n" + patch_submission(sub.read_text(encoding="utf-8"), a.model, stamp_env))
       return 0
+    status = 0
     with patched_submission(sub, a.model, stamp_env):
-      rc = subprocess.run(cmd, cwd=upstream).returncode  # exit 1 = some task unmeasured; still roll up
-  if (out / "results.json").is_file():
-    return cost.main([str(out), "--config", a.config, "--model", a.model,
-                      "--append", str(ROOT / "runs" / "ledger.csv")]) or rc
-  print(f"no results.json in {out}", file=sys.stderr)
-  return rc or 1
+      for target, cmd in zip(outputs, cmds):
+        rc = subprocess.run(cmd, cwd=upstream).returncode
+        if not (target / "results.json").is_file():
+          print(f"no results.json in {target}", file=sys.stderr)
+          return rc or 1
+        rollup_rc = cost.main([str(target), "--config", a.config, "--model", a.model,
+                               "--append", str(ROOT / "runs" / "ledger.csv")])
+        status = status or rc or rollup_rc
+    return status
 
 
 if __name__ == "__main__":

@@ -1,55 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1430 640" width="1430" height="640" role="img" aria-labelledby="ttl">
-<title id="ttl">Phase pipeline: Recon, Plan, Skeleton, Build, Verify, Fix, Finalize, across the harness workspace and the task container, with ledger and acceptance gates</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 862" role="img" aria-labelledby="title">
+<title id="title">STAMP orchestrator state graph</title>
 <style>
-:root { --bg:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --line:#898781; --panel:#f4f3ef; --box:#ffffff;
-  --accent:#2a78d6; --gate:#eda100; --fix:#eb6834; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7;
-  --line:#898781; --panel:#242423; --box:#1a1a19; --accent:#3987e5; --gate:#c98500; --fix:#d95926; } }
-.bg { fill:var(--bg); } .panel { fill:var(--panel); stroke:var(--line); stroke-width:1.2; }
-.box { fill:var(--box); stroke:var(--accent); stroke-width:2; } .box.fix { stroke:var(--fix); }
-.gate { fill:var(--gate); stroke:var(--bg); stroke-width:2; }
-.arrow { stroke:var(--ink2); stroke-width:2; fill:none; } .dash { stroke-dasharray:6 4; }
-.t { fill:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:15px; }
-.t.b { font-weight:600; } .t.s { fill:var(--ink2); font-size:12px; } .t.h { font-size:17px; font-weight:600; }
+  :root { --bg:#fcfcfb; --fg:#17212a; --muted:#526574; --rule:#ccd7de; --edge:#1765a6; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#18232d; --fg:#f2f7fa; --muted:#b5c9d7; --rule:#415565; --edge:#8ac8fa; } }
+  .bg { fill:var(--bg); } text { fill:var(--fg); font:15px system-ui,sans-serif; }
+  .title { font-size:25px; font-weight:700; } .phase { font-weight:650; }
+  .knob { fill:var(--muted); font:12px ui-monospace,monospace; }
+  .rule { stroke:var(--rule); } .edge { stroke:var(--edge); fill:none; }
+  .disabled text { fill:var(--muted); } .disabled .edge { stroke-dasharray:3 2; }
 </style>
-<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink2)"/></marker></defs>
-<rect class="bg" width="1430" height="640"/>
-<rect class="panel" x="40" y="40" width="1350" height="340" rx="14"/>
-<text class="t h" x="60" y="70">Execution context 1: harness workspace (serve process, engineering stack, no task files)</text>
-<text class="t s" x="60" y="90">model loop + toolkit (engcalc, doc_find, numpy / scipy / FEA / CAD libraries) + ledger; budgeted per phase</text>
-<rect class="box" x="70" y="200" width="150" height="70" rx="10"/><text class="t b" x="145.0" y="231" text-anchor="middle">1. Recon</text>
-<line class="arrow" x1="224" y1="235" x2="256" y2="235" marker-end="url(#ah)"/>
-<rect class="box" x="260" y="200" width="150" height="70" rx="10"/><text class="t b" x="335.0" y="231" text-anchor="middle">2. Plan</text>
-<line class="arrow" x1="414" y1="235" x2="446" y2="235" marker-end="url(#ah)"/>
-<rect class="box" x="450" y="200" width="150" height="70" rx="10"/><text class="t b" x="525.0" y="231" text-anchor="middle">3. Skeleton</text>
-<line class="arrow" x1="604" y1="235" x2="636" y2="235" marker-end="url(#ah)"/>
-<rect class="box" x="640" y="200" width="150" height="70" rx="10"/><text class="t b" x="715.0" y="231" text-anchor="middle">4. Build</text>
-<line class="arrow" x1="794" y1="235" x2="826" y2="235" marker-end="url(#ah)"/>
-<rect class="box" x="830" y="200" width="150" height="70" rx="10"/><text class="t b" x="905.0" y="231" text-anchor="middle">5. Verify</text>
-<line class="arrow" x1="984" y1="235" x2="1016" y2="235" marker-end="url(#ah)"/>
-<rect class="box fix" x="1020" y="200" width="150" height="70" rx="10"/><text class="t b" x="1095.0" y="231" text-anchor="middle">6. Fix</text>
-<line class="arrow" x1="1174" y1="235" x2="1206" y2="235" marker-end="url(#ah)"/>
-<rect class="box" x="1210" y="200" width="150" height="70" rx="10"/><text class="t b" x="1285.0" y="231" text-anchor="middle">7. Finalize</text>
-<text class="t s" x="145.0" y="250" text-anchor="middle">inspect task, files,</text><text class="t s" x="145.0" y="263" text-anchor="middle">tools, modalities</text>
-<text class="t s" x="335.0" y="250" text-anchor="middle">requirements ledger</text><text class="t s" x="335.0" y="263" text-anchor="middle">+ approach</text>
-<text class="t s" x="525.0" y="250" text-anchor="middle">stub deliverables</text><text class="t s" x="525.0" y="263" text-anchor="middle">at exact paths</text>
-<text class="t s" x="715.0" y="250" text-anchor="middle">fill in, run code</text><text class="t s" x="715.0" y="263" text-anchor="middle">engineering stack</text>
-<text class="t s" x="905.0" y="250" text-anchor="middle">re-check vs ledger</text><text class="t s" x="905.0" y="263" text-anchor="middle">+ acceptance run</text>
-<text class="t s" x="1095.0" y="250" text-anchor="middle">repair failures</text><text class="t s" x="1095.0" y="263" text-anchor="middle">bounded retries</text>
-<text class="t s" x="1285.0" y="250" text-anchor="middle">final message</text><text class="t s" x="1285.0" y="263" text-anchor="middle">+ summary</text>
-<path class="arrow dash" d="M 1095.0 272 V 310 H 905.0 V 274" marker-end="url(#ah)"/><text class="t s" x="1000.0" y="326" text-anchor="middle">loop while checks fail and budget remains</text>
-<path class="gate" d="M 430.0 164 L 446.0 180 L 430.0 196 L 414.0 180 Z"/><text class="t b" x="430.0" y="138" text-anchor="middle">LEDGER GATE</text><text class="t s" x="430.0" y="154" text-anchor="middle">every requirement owned</text>
-<path class="gate" d="M 1190.0 164 L 1206.0 180 L 1190.0 196 L 1174.0 180 Z"/><text class="t b" x="1190.0" y="138" text-anchor="middle">ACCEPTANCE GATE</text><text class="t s" x="1190.0" y="154" text-anchor="middle">files at paths, constraints met</text>
-<rect class="panel" x="40" y="450" width="1350" height="150" rx="14"/>
-<text class="t h" x="60" y="480">Execution context 2: task container (task files, deliverable paths, grader inputs)</text>
-<text class="t s" x="60" y="500">bash / read_file / write_file run here through the task bridge; deliverables are written here</text>
-<rect class="box" x="70" y="520" width="260" height="56" rx="10"/><text class="t" x="200" y="553" text-anchor="middle">task files (read)</text>
-<rect class="box" x="390" y="520" width="260" height="56" rx="10"/><text class="t" x="520" y="553" text-anchor="middle">deliverables (write)</text>
-<rect class="box" x="710" y="520" width="360" height="56" rx="10"/><text class="t" x="890" y="553" text-anchor="middle">acceptance run against deliverables</text>
-<line class="arrow" x1="715.0" y1="272" x2="715.0" y2="440" marker-end="url(#ah)"/>
-<text class="t s" x="725.0" y="425">tool calls</text>
-<line class="arrow dash" x1="1330" y1="450" x2="1330" y2="272" marker-end="url(#ah)"/>
-<text class="t s" x="1320" y="425" text-anchor="end">command output, file contents</text>
-<text class="t s" x="40" y="625">Fixed order, no model-chosen phases. Dashed: feedback paths. Diamonds: gates that must pass before the next phase starts.</text>
+<rect class="bg" width="1060" height="862"/>
+<text class="title" x="40" y="41">STAMP orchestrator</text>
+<text x="40" y="69">Each phase takes the first eligible transition. Dashed arrows mark switches disabled by this configuration.</text>
+<line class="rule" x1="32" x2="1028" y1="86" y2="86"/>
+<text class="phase" x="40" y="106">Recon</text>
+<g class="disabled"><path class="edge" d="M175 101h32l-5 -4m5 4l-5 4"/><text x="222" y="106">Done</text><text x="352" y="106">recon only (no model call)</text><text class="knob" x="785" y="106">STAMP_RECON_ONLY</text></g>
+<g class=""><path class="edge" d="M175 131h32l-5 -4m5 4l-5 4"/><text x="222" y="136">Plan</text><text x="352" y="136">planning on (auto follows ledger)</text><text class="knob" x="785" y="136">STAMP_PLAN</text></g>
+<g class=""><path class="edge" d="M175 161h32l-5 -4m5 4l-5 4"/><text x="222" y="166">Build</text><text x="352" y="166">planning off</text><text class="knob" x="785" y="166"></text></g>
+<line class="rule" x1="32" x2="1028" y1="176" y2="176"/>
+<text class="phase" x="40" y="196">Plan</text>
+<g class=""><path class="edge" d="M175 191h32l-5 -4m5 4l-5 4"/><text x="222" y="196">Skeleton</text><text x="352" y="196">skeleton gate armed</text><text class="knob" x="785" y="196">STAMP_SHARE_SKELETON_GATE</text></g>
+<g class=""><path class="edge" d="M175 221h32l-5 -4m5 4l-5 4"/><text x="222" y="226">Build</text><text x="352" y="226">no skeleton gate</text><text class="knob" x="785" y="226"></text></g>
+<line class="rule" x1="32" x2="1028" y1="236" y2="236"/>
+<text class="phase" x="40" y="256">Skeleton</text>
+<g class=""><path class="edge" d="M175 251h32l-5 -4m5 4l-5 4"/><text x="222" y="256">Finalize</text><text x="352" y="256">T - margin reached</text><text class="knob" x="785" y="256">STAMP_FINISH_MARGIN_SEC</text></g>
+<g class=""><path class="edge" d="M175 281h32l-5 -4m5 4l-5 4"/><text x="222" y="286">Build</text><text x="352" y="286">deliverable exists or elapsed &gt;= share_skeleton_by (directive injected)</text><text class="knob" x="785" y="286">STAMP_SHARE_SKELETON_BY</text></g>
+<g class=""><path class="edge" d="M175 311h32l-5 -4m5 4l-5 4"/><text x="222" y="316">Build</text><text x="352" y="316">builder stopped early: done check</text><text class="knob" x="785" y="316"></text></g>
+<line class="rule" x1="32" x2="1028" y1="326" y2="326"/>
+<text class="phase" x="40" y="346">Build</text>
+<g class=""><path class="edge" d="M175 341h32l-5 -4m5 4l-5 4"/><text x="222" y="346">Finalize</text><text x="352" y="346">T - margin reached</text><text class="knob" x="785" y="346">STAMP_FINISH_MARGIN_SEC</text></g>
+<g class=""><path class="edge" d="M175 371h32l-5 -4m5 4l-5 4"/><text x="222" y="376">Build</text><text x="352" y="376">deliverable missing: done rejected</text><text class="knob" x="785" y="376">STAMP_MAX_DONE_REJECTIONS</text></g>
+<g class=""><path class="edge" d="M175 401h32l-5 -4m5 4l-5 4"/><text x="222" y="406">Recompute</text><text x="352" y="406">ledger on: recompute checks</text><text class="knob" x="785" y="406">STAMP_PHASES=ledger</text></g>
+<g class=""><path class="edge" d="M175 431h32l-5 -4m5 4l-5 4"/><text x="222" y="436">Verify</text><text x="352" y="436">verify on and time left</text><text class="knob" x="785" y="436">STAMP_PHASES=verify</text></g>
+<g class=""><path class="edge" d="M175 461h32l-5 -4m5 4l-5 4"/><text x="222" y="466">Finalize</text><text x="352" y="466">builder done, no verify</text><text class="knob" x="785" y="466"></text></g>
+<line class="rule" x1="32" x2="1028" y1="476" y2="476"/>
+<text class="phase" x="40" y="496">Recompute</text>
+<g class=""><path class="edge" d="M175 491h32l-5 -4m5 4l-5 4"/><text x="222" y="496">Finalize</text><text x="352" y="496">T - margin reached</text><text class="knob" x="785" y="496">STAMP_FINISH_MARGIN_SEC</text></g>
+<g class=""><path class="edge" d="M175 521h32l-5 -4m5 4l-5 4"/><text x="222" y="526">Build</text><text x="352" y="526">new violations after a write</text><text class="knob" x="785" y="526">STAMP_MAX_FIX_ROUNDS</text></g>
+<g class=""><path class="edge" d="M175 551h32l-5 -4m5 4l-5 4"/><text x="222" y="556">Verify</text><text x="352" y="556">verify on and time left</text><text class="knob" x="785" y="556">STAMP_PHASES=verify</text></g>
+<g class=""><path class="edge" d="M175 581h32l-5 -4m5 4l-5 4"/><text x="222" y="586">Finalize</text><text x="352" y="586">builder done, no verify</text><text class="knob" x="785" y="586"></text></g>
+<line class="rule" x1="32" x2="1028" y1="596" y2="596"/>
+<text class="phase" x="40" y="616">Verify</text>
+<g class=""><path class="edge" d="M175 611h32l-5 -4m5 4l-5 4"/><text x="222" y="616">Fix</text><text x="352" y="616">gaps and can_start_fix_round(measured round)</text><text class="knob" x="785" y="616">STAMP_MAX_FIX_ROUNDS</text></g>
+<g class=""><path class="edge" d="M175 641h32l-5 -4m5 4l-5 4"/><text x="222" y="646">Finalize</text><text x="352" y="646">PASS, or no time for another round</text><text class="knob" x="785" y="646"></text></g>
+<line class="rule" x1="32" x2="1028" y1="656" y2="656"/>
+<text class="phase" x="40" y="676">Fix</text>
+<g class=""><path class="edge" d="M175 671h32l-5 -4m5 4l-5 4"/><text x="222" y="676">Finalize</text><text x="352" y="676">T - margin reached</text><text class="knob" x="785" y="676">STAMP_FINISH_MARGIN_SEC</text></g>
+<g class=""><path class="edge" d="M175 701h32l-5 -4m5 4l-5 4"/><text x="222" y="706">Recompute</text><text x="352" y="706">ledger on: recompute checks</text><text class="knob" x="785" y="706">STAMP_PHASES=ledger</text></g>
+<g class=""><path class="edge" d="M175 731h32l-5 -4m5 4l-5 4"/><text x="222" y="736">Verify</text><text x="352" y="736">verify on and time left</text><text class="knob" x="785" y="736">STAMP_PHASES=verify</text></g>
+<g class=""><path class="edge" d="M175 761h32l-5 -4m5 4l-5 4"/><text x="222" y="766">Finalize</text><text x="352" y="766">no verify</text><text class="knob" x="785" y="766"></text></g>
+<line class="rule" x1="32" x2="1028" y1="776" y2="776"/>
+<text class="phase" x="40" y="796">Finalize</text>
+<g class=""><path class="edge" d="M175 791h32l-5 -4m5 4l-5 4"/><text x="222" y="796">Done</text><text x="352" y="796">always</text><text class="knob" x="785" y="796"></text></g>
 </svg>

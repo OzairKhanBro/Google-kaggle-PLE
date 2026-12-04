@@ -66,6 +66,7 @@ def render(inv: dict[str, dict[str, str]]) -> str:
 def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   ap.add_argument("--model", default="google-cloud/gemini-4-hydrogen")
+  ap.add_argument("--model-base-url", default="", help="endpoint for a local model")
   ap.add_argument("--tasks", default="")
   ap.add_argument("--parse-only", type=pathlib.Path, help="skip the run; parse this run dir")
   ap.add_argument("--dry-run", action="store_true")
@@ -78,15 +79,17 @@ def main(argv: list[str] | None = None) -> int:
     cfg.write_text((ROOT / "configs" / "full.env").read_text() + "STAMP_RECON_ONLY=1\nSTAMP_BRIEFING_LOG=1\n")
     try:
       args = ["--config", "_inventory", "--model", a.model, "--trials", "1"]
+      if a.model_base_url:
+        args += ["--model-base-url", a.model_base_url]
       if a.tasks:
         args += ["--tasks", a.tasks]
       if a.dry_run:
         return ablate.main(args + ["--dry-run"])
-      before = set((ROOT / "runs").glob("stamp-_inventory-*"))
+      before = set(ablate.RUNS_DIR.glob("stamp-_inventory-*"))
       ablate.main(args)
     finally:
       cfg.unlink(missing_ok=True)
-    new = sorted(set((ROOT / "runs").glob("stamp-_inventory-*")) - before)
+    new = sorted(set(ablate.RUNS_DIR.glob("stamp-_inventory-*")) - before)
     if not new:
       print("no run directory produced", file=sys.stderr)
       return 1

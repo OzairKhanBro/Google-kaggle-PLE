@@ -43,9 +43,7 @@ with `STAMP_FAKE_LLM=1` and plays evaluator over a real WebSocket.
 
 ## Running locally against the kit
 
-```
-cd upstream/ple && uv run python -m kit check ../../ --cancel-test
-```
+See the [local runbook](docs/runbook.md) for the Ollama kit check, dev-set evaluation, and artifact export.
 
 ## License
 

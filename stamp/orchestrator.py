@@ -297,7 +297,8 @@ class Orchestrator:
       try:
         briefing = await asyncio.wait_for(
             _call(self.recon, session, getattr(session, "task", None), llm=self.llm, cfg=cfg,
-                  workspace=self.workspace_cls, ship=self.ship),
+                  workspace=None if cfg.recon_only else self.workspace_cls,
+                  ship=None if cfg.recon_only else self.ship),
             timeout=min(cfg.recon_timeout_sec, max(1, self.budget.left_sec() - self.budget.margin_sec - 60)))
       except taskbridge.Cancelled:
         raise

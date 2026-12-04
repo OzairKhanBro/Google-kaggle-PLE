@@ -1,6 +1,6 @@
 """Writeup figures. Usage: python tools/figures.py {arch|pareto|failures} [options]
 
-  arch      writeup/figures/fig1_architecture.svg  hand-written SVG (no fonts, light/dark via CSS)
+  arch      writeup/figures/fig1_architecture.svg  SVG generated from the runtime phase graph
   pareto    fig2_score_vs_cost.{png,svg}  from runs/ledger.csv: mean score vs mean usd per
             (config, model); error bars = std over trials; Pareto frontier; plateau = the
             frontier point after which score gain per $ drops below --threshold (default 0.01)
@@ -20,6 +20,7 @@ import pathlib
 import statistics
 import sys
 from collections import defaultdict
+from html import escape
 
 import matplotlib
 
@@ -28,6 +29,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.ticker  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from stamp.config import Config  # noqa: E402
+from stamp.orchestrator import graph_edges  # noqa: E402
 from tools.classify import load_dev_set  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -193,77 +196,56 @@ def fig_failures(failures: pathlib.Path, dev_set_path: pathlib.Path | None = Non
 
 # ---------- Architecture ----------
 
-def fig_arch(out_dir: pathlib.Path = FIG_DIR) -> list[pathlib.Path]:
-  """Writes fig1_architecture.svg (hand-written, themed by prefers-color-scheme, system fonts only)."""
-  phases = ["Recon", "Plan", "Skeleton", "Build", "Verify", "Fix", "Finalize"]
-  x0, bw, gap, y = 70, 150, 40, 200
-  parts = []
-  for i, name in enumerate(phases):
-    x = x0 + i * (bw + gap)
-    cls = "box fix" if name == "Fix" else "box"
-    parts.append(f'<rect class="{cls}" x="{x}" y="{y}" width="{bw}" height="70" rx="10"/>'
-                 f'<text class="t b" x="{x + bw / 2}" y="{y + 31}" text-anchor="middle">{i + 1}. {name}</text>')
-    if i < len(phases) - 1:
-      parts.append(f'<line class="arrow" x1="{x + bw + 4}" y1="{y + 35}" x2="{x + bw + gap - 4}" '
-                   f'y2="{y + 35}" marker-end="url(#ah)"/>')
-  sub = ["inspect task, files,", "requirements ledger", "stub deliverables", "fill in, run code",
-         "re-check vs ledger", "repair failures", "final message"]
-  sub2 = ["tools, modalities", "+ approach", "at exact paths", "engineering stack", "+ acceptance run",
-          "bounded retries", "+ summary"]
-  for i, (a, b) in enumerate(zip(sub, sub2)):
-    cx = x0 + i * (bw + gap) + bw / 2
-    parts.append(f'<text class="t s" x="{cx}" y="{y + 50}" text-anchor="middle">{a}</text>'
-                 f'<text class="t s" x="{cx}" y="{y + 63}" text-anchor="middle">{b}</text>')
-  vx = x0 + 4 * (bw + gap) + bw / 2
-  fx = x0 + 5 * (bw + gap) + bw / 2
-  parts.append(f'<path class="arrow dash" d="M {fx} {y + 72} V {y + 110} H {vx} V {y + 74}" marker-end="url(#ah)"/>'
-               f'<text class="t s" x="{(vx + fx) / 2}" y="{y + 126}" text-anchor="middle">loop while checks fail and budget remains</text>')
-  gx1 = x0 + 2 * (bw + gap) - gap / 2  # between Plan and Skeleton
-  gx2 = x0 + 6 * (bw + gap) - gap / 2  # between Fix and Finalize
-  for gx, label, l2 in ((gx1, "LEDGER GATE", "every requirement owned"), (gx2, "ACCEPTANCE GATE", "files at paths, constraints met")):
-    parts.append(f'<path class="gate" d="M {gx} {y - 36} L {gx + 16} {y - 20} L {gx} {y - 4} L {gx - 16} {y - 20} Z"/>'
-                 f'<text class="t b" x="{gx}" y="{y - 62}" text-anchor="middle">{label}</text>'
-                 f'<text class="t s" x="{gx}" y="{y - 46}" text-anchor="middle">{l2}</text>')
-  W = x0 * 2 + 7 * bw + 6 * gap
-  ws_w = W - 80
-  svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} 640" width="{W}" height="640" role="img" aria-labelledby="ttl">
-<title id="ttl">Phase pipeline: Recon, Plan, Skeleton, Build, Verify, Fix, Finalize, across the harness workspace and the task container, with ledger and acceptance gates</title>
+def fig_arch(out_dir: pathlib.Path = FIG_DIR, cfg: Config | None = None) -> list[pathlib.Path]:
+  """Draw the ordered outgoing transitions of each runtime phase."""
+  cfg = cfg or Config()
+  phases = cfg.phase_set()
+  enabled = {
+      "STAMP_RECON_ONLY": cfg.recon_only,
+      "STAMP_PLAN": cfg.plan == "on" or (cfg.plan == "auto" and "ledger" in phases),
+      "STAMP_SHARE_SKELETON_GATE": cfg.share_skeleton_gate > 0,
+      "STAMP_SHARE_SKELETON_BY": cfg.share_skeleton_gate > 0,
+      "STAMP_PHASES=ledger": "ledger" in phases,
+      "STAMP_PHASES=verify": "verify" in phases,
+      "STAMP_MAX_FIX_ROUNDS": cfg.max_fix_rounds > 0,
+      "STAMP_MAX_DONE_REJECTIONS": "ledger" in phases and cfg.max_done_rejections > 0,
+  }
+  edges = graph_edges()
+  width, height = 1060, 142 + 30 * len(edges)
+  lines = []
+  previous = None
+  for i, (src, dst, guard, knob) in enumerate(edges):
+    y = 106 + i * 30
+    css = "" if enabled.get(knob, True) else "disabled"
+    if src != previous:
+      lines.append(f'<line class="rule" x1="32" x2="1028" y1="{y - 20}" y2="{y - 20}"/>')
+      lines.append(f'<text class="phase" x="40" y="{y}">{src.title()}</text>')
+    lines.append(f'<g class="{css}"><path class="edge" d="M175 {y-5}h32l-5 -4m5 4l-5 4"/>'
+                 f'<text x="222" y="{y}">{dst.title()}</text>'
+                 f'<text x="352" y="{y}">{escape(guard)}</text>'
+                 f'<text class="knob" x="785" y="{y}">{escape(knob)}</text></g>')
+    previous = src
+  svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title">
+<title id="title">STAMP orchestrator state graph</title>
 <style>
-:root {{ --bg:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --line:#898781; --panel:#f4f3ef; --box:#ffffff;
-  --accent:#2a78d6; --gate:#eda100; --fix:#eb6834; }}
-@media (prefers-color-scheme: dark) {{ :root:not([data-theme="light"]) {{ --bg:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7;
-  --line:#898781; --panel:#242423; --box:#1a1a19; --accent:#3987e5; --gate:#c98500; --fix:#d95926; }} }}
-.bg {{ fill:var(--bg); }} .panel {{ fill:var(--panel); stroke:var(--line); stroke-width:1.2; }}
-.box {{ fill:var(--box); stroke:var(--accent); stroke-width:2; }} .box.fix {{ stroke:var(--fix); }}
-.gate {{ fill:var(--gate); stroke:var(--bg); stroke-width:2; }}
-.arrow {{ stroke:var(--ink2); stroke-width:2; fill:none; }} .dash {{ stroke-dasharray:6 4; }}
-.t {{ fill:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; font-size:15px; }}
-.t.b {{ font-weight:600; }} .t.s {{ fill:var(--ink2); font-size:12px; }} .t.h {{ font-size:17px; font-weight:600; }}
+  :root {{ --bg:#fcfcfb; --fg:#17212a; --muted:#526574; --rule:#ccd7de; --edge:#1765a6; }}
+  @media (prefers-color-scheme: dark) {{ :root {{ --bg:#18232d; --fg:#f2f7fa; --muted:#b5c9d7; --rule:#415565; --edge:#8ac8fa; }} }}
+  .bg {{ fill:var(--bg); }} text {{ fill:var(--fg); font:15px system-ui,sans-serif; }}
+  .title {{ font-size:25px; font-weight:700; }} .phase {{ font-weight:650; }}
+  .knob {{ fill:var(--muted); font:12px ui-monospace,monospace; }}
+  .rule {{ stroke:var(--rule); }} .edge {{ stroke:var(--edge); fill:none; }}
+  .disabled text {{ fill:var(--muted); }} .disabled .edge {{ stroke-dasharray:3 2; }}
 </style>
-<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink2)"/></marker></defs>
-<rect class="bg" width="{W}" height="640"/>
-<rect class="panel" x="40" y="40" width="{ws_w}" height="340" rx="14"/>
-<text class="t h" x="60" y="70">Execution context 1: harness workspace (serve process, engineering stack, no task files)</text>
-<text class="t s" x="60" y="90">model loop + toolkit (engcalc, doc_find, numpy / scipy / FEA / CAD libraries) + ledger; budgeted per phase</text>
-{chr(10).join(parts)}
-<rect class="panel" x="40" y="450" width="{ws_w}" height="150" rx="14"/>
-<text class="t h" x="60" y="480">Execution context 2: task container (task files, deliverable paths, grader inputs)</text>
-<text class="t s" x="60" y="500">bash / read_file / write_file run here through the task bridge; deliverables are written here</text>
-<rect class="box" x="{x0}" y="520" width="260" height="56" rx="10"/><text class="t" x="{x0 + 130}" y="553" text-anchor="middle">task files (read)</text>
-<rect class="box" x="{x0 + 320}" y="520" width="260" height="56" rx="10"/><text class="t" x="{x0 + 450}" y="553" text-anchor="middle">deliverables (write)</text>
-<rect class="box" x="{x0 + 640}" y="520" width="360" height="56" rx="10"/><text class="t" x="{x0 + 820}" y="553" text-anchor="middle">acceptance run against deliverables</text>
-<line class="arrow" x1="{x0 + 3 * (bw + gap) + bw / 2}" y1="{y + 72}" x2="{x0 + 3 * (bw + gap) + bw / 2}" y2="440" marker-end="url(#ah)"/>
-<text class="t s" x="{x0 + 3 * (bw + gap) + bw / 2 + 10}" y="425">tool calls</text>
-<line class="arrow dash" x1="1330" y1="450" x2="1330" y2="{y + 72}" marker-end="url(#ah)"/>
-<text class="t s" x="1320" y="425" text-anchor="end">command output, file contents</text>
-<text class="t s" x="40" y="625">Fixed order, no model-chosen phases. Dashed: feedback paths. Diamonds: gates that must pass before the next phase starts.</text>
+<rect class="bg" width="{width}" height="{height}"/>
+<text class="title" x="40" y="41">STAMP orchestrator</text>
+<text x="40" y="69">Each phase takes the first eligible transition. Dashed arrows mark switches disabled by this configuration.</text>
+{chr(10).join(lines)}
 </svg>
 '''
   out_dir.mkdir(parents=True, exist_ok=True)
-  p = out_dir / "fig1_architecture.svg"
-  p.write_text(svg, encoding="utf-8")
-  return [p]
+  target = out_dir / "fig1_architecture.svg"
+  target.write_text(svg, encoding="utf-8")
+  return [target]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -272,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
   for name in ("arch", "pareto", "failures"):
     p = sub.add_parser(name)
     p.add_argument("--out-dir", type=pathlib.Path, default=FIG_DIR)
+    if name == "arch":
+      p.add_argument("--config", type=pathlib.Path, help="STAMP environment file")
     if name == "pareto":
       p.add_argument("--ledger", type=pathlib.Path, default=ROOT / "runs" / "ledger.csv")
       p.add_argument("--threshold", type=float, default=0.01, help="plateau: min score gain per USD")
@@ -280,7 +264,13 @@ def main(argv: list[str] | None = None) -> int:
       p.add_argument("--dev-set", type=pathlib.Path, default=None)
   a = ap.parse_args(argv)
   if a.cmd == "arch":
-    paths = fig_arch(a.out_dir)
+    env = {}
+    if a.config:
+      for line in a.config.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+          name, value = line.split("=", 1)
+          env[name.strip()] = value.strip()
+    paths = fig_arch(a.out_dir, Config.from_env(env))
   elif a.cmd == "pareto":
     paths = fig_pareto(a.ledger, a.out_dir, a.threshold)
   else:
