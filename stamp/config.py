@@ -16,6 +16,26 @@ _TRUE = {"1", "true", "yes", "on"}
 PHASES = ("recon", "ledger", "verify")
 
 
+def vision_capability(model: str) -> bool | None:
+  name = model.lower().rsplit("/", 1)[-1]
+  if name.startswith("gpt-oss"):
+    return False
+  if name.startswith(("gemini-", "claude-", "gemma-4", "gemma4", "llama-4-maverick")):
+    return True
+  return None
+
+
+def _context_window(model: str) -> int | None:
+  name = model.lower().rsplit("/", 1)[-1]
+  if name.startswith("gemma4:"):
+    return 32768  # local Ollama default recorded in the local runbook
+  for prefix, size in (("gpt-oss", 131072), ("gemma-4", 262144), ("claude-", 200000),
+                       ("gemini-", 1048576), ("llama-4-maverick", 1048576)):
+    if name.startswith(prefix):
+      return size
+  return None
+
+
 @dataclasses.dataclass
 class Config:
   """All runtime knobs. Field defaults are the spec defaults."""
@@ -32,27 +52,34 @@ class Config:
   result_chars: int = 20000
   share_plan: float = 0.08
   share_skeleton_by: float = 0.20
-  share_build_until: float = 0.70
+  share_build_until: float = 0.60  # rev 2026-12-03: was 0.70, which made a second Fix round unreachable
   share_verify: float = 0.12
   min_fix_share: float = 0.15
   finish_margin_sec: int = 300
   vision: str = "auto"
-  mirror_max_mb: int = 600
+  mirror_max_mb: int = 400  # rev: 1 GiB writable limit on both sides
   fake_llm: bool = False
   fake_script: str = ""
   # orchestrator / phase knobs
   phases: str = "full"  # comma set of recon,ledger,verify; "full" = all, "baseline" = none
+  plan: str = "auto"  # auto follows the ledger ablation, on/off override independently
   recon_only: bool = False  # probe the container, log the briefing, stop ($0, no model call)
   briefing_log: bool = False  # also log the BRIEFING_BEGIN/END block during a normal run
   out_dir: str = "/tmp/stamp/out"  # harness-side: ledger.json, plan.md, gaps.md, spilled outputs
-  ws_root: str = "/tmp/ws"  # harness-side workspace mirror
+  ws_root: str = os.path.join(os.path.expanduser("~"), "ws")  # harness-side workspace mirror ($HOME/ws)
   site_dir: str = ""  # injected toolkit site dir inside the task container
   vision_ok: bool = True  # flipped off by the recon vision probe
   share_skeleton_gate: float = 0.25  # directive turn if no deliverable exists by then
   max_fix_rounds: int = 2
   max_done_rejections: int = 3
-  recon_timeout_sec: int = 180
+  recon_timeout_sec: int = 900  # rev: recon now includes the mirror (<= 400 MB) and the document graph
+  docgraph: bool = True  # STAMP_DOCGRAPH=0 disables the document graph (ablation E2b)
+  docgraph_timeout_sec: int = 240  # time-box for building the graph over the mirror
   hooks: dict = dataclasses.field(default_factory=dict)  # tool hooks (ledger/note), not from env
+
+  def __post_init__(self) -> None:
+    if self.vision.strip().lower() in ("off", "0", "false", "no") or vision_capability(self.model_name) is False:
+      self.vision_ok = False
 
   def phase_set(self) -> set[str]:
     """Enabled optional phases: subset of {recon, ledger, verify}."""
@@ -86,6 +113,13 @@ class Config:
       if raw is None or raw == "":
         continue
       values[field.name] = _parse(field.type, raw, field.default)
+    window = _context_window(values["model_name"])
+    if window is not None:
+      output = values.setdefault("max_output_tokens", min(cls.max_output_tokens, window // 4))
+      values.setdefault("compact_at_tokens", min(cls.compact_at_tokens, int(window * 0.55)))
+      values.setdefault("hard_compact_at", min(cls.hard_compact_at, max(1024, int(window * 0.75) - output)))
+      if "STAMP_COMPACT_AT_TOKENS" not in env:
+        values["compact_at_tokens"] = min(values["compact_at_tokens"], values["hard_compact_at"])
     return cls(**values)
 
 

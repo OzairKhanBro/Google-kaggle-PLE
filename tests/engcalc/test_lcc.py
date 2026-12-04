@@ -89,3 +89,14 @@ def test_lcc_xlsx_replacement_and_capital_formulas(tmp_path):
     # year 15 is row 17: replacement escalates with the general rate
     assert ws["A17"].value == 15 and ws["F17"].value == "=40000.0*(1+Summary!$B$6)^A17"
     assert ws["H17"].value == "=1/(1+Summary!$B$2)^A17"
+
+
+def test_sensitivity_on_discount_rate():
+    alts = {"base": {"capital": 100, "annual_energy": 20}, "eff": {"capital": 180, "annual_energy": 12}}
+    s = lcc.sensitivity(alts, "rate", [0.0, 0.03, 0.10], years=20)
+    assert [r["value"] for r in s["rows"]] == [0.0, 0.03, 0.10]
+    assert s["rows"][0]["lcc"]["base"] == pytest.approx(100 + 20 * 20)
+    assert s["rows"][0]["lowest"] == "eff" and s["rows"][2]["lowest"] == "base"
+    assert s["rows"][1]["lcc"]["eff"] == pytest.approx(lcc.table(alts, years=20, rate=0.03)["alternatives"]["eff"]["lcc"])
+    e = lcc.sensitivity(alts, "energy_multiplier", [0.5, 1.5], years=20, rate=0.03)
+    assert e["rows"][0]["lcc"]["base"] == pytest.approx(100 + 0.5 * 20 * lcc.uniform_present_value(0.03, 20))

@@ -63,10 +63,10 @@ def test_config_defaults_and_env(monkeypatch):
   assert cfg.max_output_tokens == 32000
   assert cfg.compact_at_tokens == 180000 and cfg.hard_compact_at == 400000
   assert cfg.result_chars == 20000
-  assert (cfg.share_plan, cfg.share_skeleton_by, cfg.share_build_until) == (0.08, 0.20, 0.70)
+  assert (cfg.share_plan, cfg.share_skeleton_by, cfg.share_build_until) == (0.08, 0.20, 0.60)
   assert (cfg.share_verify, cfg.min_fix_share) == (0.12, 0.15)
   assert cfg.finish_margin_sec == 300
-  assert cfg.vision == "auto" and cfg.mirror_max_mb == 600
+  assert cfg.vision == "auto" and cfg.mirror_max_mb == 400
   assert cfg.fake_llm is False
 
   monkeypatch.setenv("STAMP_EFFORT_BUILD", "low")

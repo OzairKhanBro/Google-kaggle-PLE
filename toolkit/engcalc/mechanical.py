@@ -191,6 +191,14 @@ def pump_power(gpm: float, head_ft: float, eff: float, sg: float = 1.0, motor_ef
     return {"water_hp": whp, "brake_hp": bhp, "brake_kW": bhp * HP_TO_KW, "input_kW": bhp * HP_TO_KW / motor_eff}
 
 
+def pump_affinity(gpm: float, head_ft: float, bhp: float, rpm_from: float, rpm_to: float) -> dict:
+    """Scale one pump at constant impeller diameter and corresponding operating points."""
+    if rpm_from <= 0 or min(gpm, head_ft, bhp, rpm_to) < 0:
+        raise ValueError("initial speed must be positive and flow, head, power and target speed nonnegative")
+    ratio = rpm_to / rpm_from
+    return {"gpm": gpm * ratio, "head_ft": head_ft * ratio**2, "bhp": bhp * ratio**3}
+
+
 def npsh_available_ft(P_atm_psia: float, P_vapor_psia: float, z_static_ft: float, h_friction_ft: float,
                       sg: float = 1.0) -> float:
     """NPSHa (ft) = (P_atm - P_vapor) * 2.31 / sg + z_static (positive = liquid above impeller) - suction friction
@@ -335,6 +343,21 @@ def psychro_state_si(Tdb_C: float, RH: float | None = None, P_kPa: float = 101.3
     return {"W": s["W"], "RH": s["RH"], "Twb_C": (s["Twb_F"] - 32) / 1.8, "Tdp_C": (s["Tdp_F"] - 32) / 1.8,
             "h_kJ_kg": 1.006 * Tdb_C + s["W"] * (2501 + 1.86 * Tdb_C),
             "v_m3_kg": s["v_ft3_lb"] * 0.0624280, "rho_kg_m3": s["rho_lb_ft3"] * 16.01846, "Tdb_C": Tdb_C, "P_kPa": P_kPa}
+
+
+def coil_load(cfm: float, state_in: dict, state_out: dict) -> dict:
+    """Air-side coil load from two IP psychro_state results and entering volumetric flow.
+
+    Positive loads indicate cooling. The sensible component is the enthalpy
+    change from cooling at entering humidity ratio to the leaving dry bulb.
+    """
+    if cfm < 0 or state_in["v_ft3_lb"] <= 0:
+        raise ValueError("entering flow must be nonnegative and specific volume positive")
+    dry_air_lb_h = 60 * cfm / state_in["v_ft3_lb"]
+    total = dry_air_lb_h * (state_in["h_btu_lb"] - state_out["h_btu_lb"])
+    sensible = dry_air_lb_h * (0.24 + 0.444 * state_in["W"]) * (state_in["Tdb_F"] - state_out["Tdb_F"])
+    return {"total_btu_h": total, "sensible_btu_h": sensible, "latent_btu_h": total - sensible,
+            "condensate_lb_h": max(0.0, dry_air_lb_h * (state_in["W"] - state_out["W"]))}
 
 
 # --- ducts --------------------------------------------------------------------------------------

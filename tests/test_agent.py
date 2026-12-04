@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import time
+from types import SimpleNamespace
 
+from stamp import agent as agent_module
 from stamp.agent import Agent
 from stamp.config import Config
 from stamp.context import History
@@ -52,15 +54,20 @@ async def test_agent_appends_time_left(tmp_path):
   assert len(llm.calls) == 2
 
 
-async def test_agent_wrap_up_when_near_deadline(tmp_path):
-  agent, llm, history, _ = build(
+async def test_agent_wrap_up_when_near_deadline(tmp_path, monkeypatch):
+  now = time.monotonic()
+  clock = iter([now, now + 500, now + 500])
+  monkeypatch.setattr(agent_module, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+  agent, llm, history, session = build(
       tmp_path,
       [{"text": "final words", "tool_calls": [{"name": "bash", "arguments": {"command": "ls"}}]}],
   )
-  out = await agent.run("sys", "task", role="rw", effort="low", deadline=time.monotonic() + 100)
+  assert not session.execs
+  out = await agent.run("sys", "task", role="rw", effort="low", deadline=now + 600)
   assert out == "final words"
   assert llm.calls[-1]["tool_choice"] == "none"
-  assert tool_messages(history) == []
+  assert not session.execs
+  assert not tool_messages(history)  # the fake backend respects tool_choice=none
   assert any(
       m["role"] == "user" and "final" in str(m["content"]).lower() for m in history.messages[2:]
   )

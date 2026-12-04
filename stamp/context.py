@@ -24,6 +24,7 @@ KEEP_RECENT = 12  # stage 1 leaves this many newest messages alone
 KEEP_TAIL = 8  # stage 2 keeps this many newest messages verbatim
 SHRINK_CHARS = 400
 IMAGE_TOKENS = 1000
+MAX_IMAGE_URL_CHARS = 6 * 1024**2
 CHARS_PER_TOKEN = 3.5
 SUMMARY_MAX_CHARS = 240_000  # transcript sent to the summariser
 SUMMARY_ITEM_CHARS = 3_000
@@ -76,18 +77,21 @@ class History:
   # --- size -------------------------------------------------------------------
 
   def estimate_tokens(self) -> int:
-    """Rough size: chars / 3.5, plus 1,000 per image block."""
+    """Approximate token use, including a size-based allowance for images."""
     total = 0.0
     for m in self.messages:
       content = m.get("content")
       if isinstance(content, list):
         for part in content:
           if isinstance(part, dict) and part.get("type") == "image_url":
-            total += IMAGE_TOKENS
+            total += max(IMAGE_TOKENS, len(part.get("image_url", {}).get("url", "")) / 32)
           else:
             total += len(json.dumps(part, default=str)) / CHARS_PER_TOKEN
         rest = {k: v for k, v in m.items() if k != "content"}
         total += len(json.dumps(rest, default=str)) / CHARS_PER_TOKEN
+      elif isinstance(content, str):
+        total += (len(content) + len(json.dumps({k: v for k, v in m.items() if k != "content"},
+                                               default=str))) / CHARS_PER_TOKEN
       else:
         total += len(json.dumps(m, default=str)) / CHARS_PER_TOKEN
     return int(total)
@@ -96,17 +100,42 @@ class History:
 
   async def maybe_compact(self, llm: Any, force: bool = False) -> bool:
     """Compacts when over a threshold (or `force`); True when anything changed."""
+    images_changed = self._trim_images()
     tokens = self.estimate_tokens()
     if force or tokens >= int(self.cfg.hard_compact_at):
-      return await self._stage2(llm)
+      return await self._stage2(llm) or images_changed
     if tokens >= int(self.cfg.compact_at_tokens):
-      return self._stage1()
-    return False
+      return self._stage1() or images_changed
+    return images_changed
+
+  def _trim_images(self) -> bool:
+    remaining = MAX_IMAGE_URL_CHARS
+    changed = False
+    for m in reversed(self.messages):
+      content = m.get("content")
+      if not isinstance(content, list):
+        continue
+      for i in reversed(range(len(content))):
+        part = content[i]
+        if not isinstance(part, dict) or part.get("type") != "image_url":
+          continue
+        size = len(part.get("image_url", {}).get("url", ""))
+        if size <= remaining:
+          remaining -= size
+        else:
+          content[i] = {"type": "text", "text": "[image removed to fit the request size limit]"}
+          changed = True
+    return changed
 
   def _stage1(self) -> bool:
     changed = False
     for m in self.messages[: max(0, len(self.messages) - KEEP_RECENT)]:
       content = m.get("content")
+      if isinstance(content, list):
+        for i, part in enumerate(content):
+          if isinstance(part, dict) and part.get("type") == "image_url":
+            content[i] = {"type": "text", "text": "[image omitted from compacted history]"}
+            changed = True
       if m.get("role") != "tool" or not isinstance(content, str):
         continue
       if len(content) <= SHRINK_CHARS or content.endswith("originally]"):

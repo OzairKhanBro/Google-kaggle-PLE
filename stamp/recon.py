@@ -6,14 +6,23 @@ deliverable paths out of the instruction, indexes each MCP server's tools and
 sends one tiny image through the model to learn whether the endpoint accepts
 vision input (a 400 switches vision off for the run: `cfg.vision_ok`).
 
+**[rev]** `probe(..., workspace=Workspace, ship=inject.ship)` also runs the
+mirror, the toolkit injection and the vision probe concurrently
+(`asyncio.gather` under a semaphore of `CONCURRENCY`), then builds the
+document graph (`stamp.docgraph`) over the mirror when `cfg.docgraph` is on;
+the briefing carries `workspace`, `site_dir` and `docgraph_index`.
+
 `Briefing.markdown()` is the compact (<= ~3,000 chars) summary that the
-planner, builder and verifier prompts embed.
+planner, builder and verifier prompts embed, plus the <= 4,000-char document
+graph index when one was built.
 """
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
+import os
 import posixpath
 import re
 import struct
@@ -28,10 +37,12 @@ EXCLUDE_DIRS = ("tools", ".apps_data", "node_modules", "__pycache__", ".git")
 DENY_NAMES = ("tests", "reference", ".plebench")  # exact segment names (paths.DENY_EXACT)
 DENY_GLOBS = ("ground_truth*", "grader*")  # segment prefixes (paths.DENY_PREFIXES)
 ALWAYS_EXT = (".zip", ".xlsx", ".docx", ".md", ".py", ".ifc", ".csv", ".json", ".pdf", ".dxf")
-KEYWORDS = re.compile(r"\b(deliverable|save|write|writ(?:e|ten)|submit|submission|output|produce|export)", re.I)
+KEYWORDS = re.compile(r"\b(deliverable|save|write|written|create|submit|submission|output|produce|export)\b", re.I)
 MAX_TREE = 20000
 MAX_MCP_TOOLS = 40
 MARKDOWN_CHARS = 3000
+CONCURRENCY = 6  # [rev] in-flight protocol limit is 8; recon branches share this semaphore
+DOCGRAPH_INDEX_CHARS = 4000
 # packages worth naming in the briefing; everything else is counted
 RELEVANT = frozenset(
     "numpy scipy pandas shapely openpyxl xlsxwriter ezdxf ifcopenshell pypdf pdfplumber pymupdf "
@@ -60,6 +71,13 @@ class Briefing:
   mcp_index: dict[str, list[tuple[str, str]]] | None
   total_mb: float
   vision_ok: bool
+  kind: str = "blind"  # TaskKind: blind | world | geometry (see `classify_kind`)
+  discipline_hint: str = ""  # structural | civil | electrical | mechanical | "" (see `discipline_hint`)
+  # [rev] filled by probe(..., workspace=, ship=): the mirrored Workspace (or None), the injected
+  # toolkit site dir ("" when none) and the document graph index for the prompts ("" when off/failed)
+  workspace: Any = None
+  site_dir: str = ""
+  docgraph_index: str = ""
 
   @property
   def python_tag(self) -> str:
@@ -71,12 +89,17 @@ class Briefing:
     """Compact briefing for prompts (about `MARKDOWN_CHARS` at most)."""
     parts = [self._deliverables_md(), self._python_md(), self._mcp_md()]
     budget = MARKDOWN_CHARS - sum(len(p) + 2 for p in parts)
-    return "\n\n".join([self._tree_md(max(400, budget))] + [p for p in parts if p])
+    text = "\n\n".join([self._tree_md(max(400, budget))] + [p for p in parts if p])
+    if self.docgraph_index:
+      text += "\n\n" + self.docgraph_index[:DOCGRAPH_INDEX_CHARS]
+    return text
 
   def _deliverables_md(self) -> str:
+    head = f"## Task kind: {self.kind}" + (f"; discipline hint: {self.discipline_hint}" if self.discipline_hint else "")
     if not self.deliverables:
-      return "## Deliverables\n(none parsed from the instruction; derive them from the task text)"
-    return "## Deliverables (paths verbatim from the instruction)\n" + "\n".join(f"- {p}" for p in self.deliverables)
+      return head + "\n## Deliverables\n(none parsed from the instruction; derive them from the task text)"
+    return head + "\n## Deliverables (paths verbatim from the instruction)\n" + "\n".join(
+        f"- {p}" for p in self.deliverables)
 
   def _python_md(self) -> str:
     if not self.python:
@@ -165,6 +188,50 @@ def deliverables(instruction: str, existing: Any = ()) -> list[str]:
       if not paths.deny(tok):
         found.append(tok)
   return list(dict.fromkeys(found))
+
+
+# --- task kind and discipline (plan A6 [rev]) ------------------------------------
+
+TaskKind = str  # "blind" | "world" | "geometry"
+WORLD_ROOTS = ("/filesystem/", "/app/output/", ".apps_data")
+_GEOMETRY_WORDS = re.compile(r"\b(ifc|routing|route[sd]?|clash(?:es|ing)?)\b", re.I)
+_ROOT_MENTION = re.compile(r"(?<![\w.])(?:/filesystem/|/app/output/|\.apps_data)(?![\w.\-])")
+DISCIPLINE_WORDS: dict[str, tuple[str, ...]] = {
+    "structural": ("beam", "column", "footing", "moment", "shear", "deflection", "rebar", "steel", "concrete",
+                   "seismic", "truss", "girder", "slab", "load", "bearing", "anchor", "weld", "bolt"),
+    "civil": ("grading", "stormwater", "culvert", "pavement", "earthwork", "drainage", "retaining", "soil",
+              "geotech", "survey", "site", "runoff", "catchment", "embankment", "slope"),
+    "electrical": ("conduit", "breaker", "panel", "voltage", "ampacity", "nec", "feeder", "transformer",
+                   "circuit", "lighting", "kva", "wire", "cable", "switchgear", "grounding", "photovoltaic"),
+    "mechanical": ("hvac", "duct", "pump", "chiller", "boiler", "airflow", "cfm", "psychrometric",
+                   "refrigerant", "ashrae", "piping", "valve", "head loss", "cooling", "heating", "ventilation"),
+}
+
+
+def _is_root(path: str) -> bool:
+  tok = path.strip()
+  return bool(tok) and (tok.endswith("/") or not posixpath.splitext(tok)[1] or ".apps_data" in tok.split("/"))
+
+
+def classify_kind(instruction: str, deliverables: list[str], mcp_servers: Any) -> TaskKind:
+  """`world` (MCP servers or a directory-root deliverable), `geometry` (an `.ifc`
+  deliverable, or `solution.py` with IFC/routing/clash in the instruction), else `blind`."""
+  if mcp_servers or any(_is_root(p) for p in deliverables) or _ROOT_MENTION.search(instruction or ""):
+    return "world"
+  for p in deliverables:
+    base = posixpath.basename(p.rstrip("/")).lower()
+    if base.endswith(".ifc") or (base == "solution.py" and _GEOMETRY_WORDS.search(instruction or "")):
+      return "geometry"
+  return "blind"
+
+
+def discipline_hint(instruction: str) -> str:
+  """The discipline whose keywords occur most in `instruction`; "" when none occur."""
+  text = (instruction or "").lower()
+  counts = {d: sum(len(re.findall(r"\b" + re.escape(w) + r"s?\b", text)) for w in words)
+            for d, words in DISCIPLINE_WORDS.items()}
+  best = max(counts, key=lambda d: (counts[d], -list(DISCIPLINE_WORDS).index(d)))
+  return best if counts[best] > 0 else ""
 
 
 # --- probes -------------------------------------------------------------------
@@ -293,6 +360,11 @@ async def probe_vision(llm: Any, session: Any, cfg: Any = None) -> bool:
   mode = str(getattr(cfg, "vision", "auto") or "auto").lower()
   if mode in ("off", "0", "false", "no"):
     return False
+  from stamp.config import vision_capability
+
+  capability = vision_capability(getattr(cfg, "model_name", ""))
+  if capability is not None:
+    return capability
   if mode in ("on", "1", "true", "yes") or llm is None or getattr(cfg, "fake_llm", False):
     return True
   import base64  # pylint: disable=import-outside-toplevel
@@ -319,29 +391,87 @@ async def probe_vision(llm: Any, session: Any, cfg: Any = None) -> bool:
   return True
 
 
-async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = None) -> Briefing:
+async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = None,
+                workspace: Any = None, ship: Any = None) -> Briefing:
   """Collects the `Briefing` for `session` (see module docstring).
 
   Args:
     session: `taskbridge.Session` (or a fake) for the task container.
     task: The task message (unused beyond `session`; kept for the call shape).
     llm: `stamp.llm.LLM` for the vision probe; `None` skips it (vision on).
-    cfg: `stamp.config.Config`; gets `vision_ok` set when given.
+    cfg: `stamp.config.Config`; gets `vision_ok` (and `site_dir`) set when given.
+    workspace: `Workspace` class (`(session, workdir, root)`); when given the
+      tree is mirrored concurrently with the other probes (**[rev]**).
+    ship: `inject.ship`-shaped coroutine function; when given the toolkit is
+      shipped concurrently (**[rev]**).
   """
   del task  # everything needed is on the session
   workdir = str(getattr(session, "workdir", None) or "/")
   python, packages, has_pip = await probe_python(session)
   tree = await probe_tree(session, workdir)
   total_mb = round(sum(s for _, s, _ in tree) / 2**20, 2)
-  wanted = deliverables(str(getattr(session, "instruction", "") or ""), (p for p, _, _ in tree))
-  mcp_index = await probe_mcp(session)
-  vision_ok = await probe_vision(llm, session, cfg)
+  instruction = str(getattr(session, "instruction", "") or "")
+  wanted = deliverables(instruction, (p for p, _, _ in tree))
+  briefing = Briefing(python, packages, has_pip, tree, wanted, None, total_mb, True)
+  briefing.kind = classify_kind(instruction, wanted, getattr(session, "mcp_servers", None))
+  briefing.discipline_hint = discipline_hint(instruction)
+  sem = asyncio.Semaphore(CONCURRENCY)
+
+  async def bounded(name: str, coro: Any, default: Any) -> Any:
+    async with sem:
+      try:
+        return await coro
+      except (taskbridge.Cancelled, asyncio.CancelledError):
+        raise
+      except Exception as exc:  # pylint: disable=broad-except
+        await session.log(f"recon: {name} failed: {type(exc).__name__}: {str(exc)[:300]}")
+        return default
+
+  ws = workspace(session, workdir, getattr(cfg, "ws_root", None)) if workspace else None
+  mirrored, site, briefing.mcp_index, briefing.vision_ok = await asyncio.gather(
+      bounded("mirror", ws.mirror(int(getattr(cfg, "mirror_max_mb", 400) or 400)), False) if ws else _value(False),
+      bounded("inject", ship(session, briefing, cfg=cfg), None) if ship else _value(None),
+      bounded("mcp", probe_mcp(session), None),
+      bounded("vision", probe_vision(None if getattr(cfg, "recon_only", False) else llm, session, cfg), True),
+  )
+  briefing.workspace = ws if (ws is not None and mirrored) else None
+  briefing.site_dir = str(site or "")
   if cfg is not None:
-    cfg.vision_ok = vision_ok
-  briefing = Briefing(python, packages, has_pip, tree, wanted, mcp_index, total_mb, vision_ok)
+    cfg.vision_ok = briefing.vision_ok
+    if site:
+      cfg.site_dir = str(site)
   await session.log(
       f"recon: python {python or 'none'}, {len(packages)} packages, pip={has_pip}, {len(tree)} files "
-      f"({total_mb} MB), deliverables={wanted}, mcp={ {k: len(v) for k, v in (mcp_index or {}).items()} }, "
-      f"vision={vision_ok}"
+      f"({total_mb} MB), deliverables={wanted}, mcp={ {k: len(v) for k, v in (briefing.mcp_index or {}).items()} }, "
+      f"vision={briefing.vision_ok}, kind={briefing.kind}, discipline={briefing.discipline_hint or '-'}, "
+      f"mirrored={bool(briefing.workspace)}, site={briefing.site_dir or 'none'}"
   )
+  if briefing.workspace is not None and getattr(cfg, "docgraph", True):
+    briefing.docgraph_index = await bounded("docgraph", probe_docgraph(briefing.workspace, cfg), "")
   return briefing
+
+
+async def _value(value: Any) -> Any:
+  return value
+
+
+async def probe_docgraph(ws: Any, cfg: Any = None) -> str:
+  """Builds the document graph over the mirror (`stamp.docgraph.build`) and returns its index markdown."""
+  from stamp import docgraph  # pylint: disable=import-outside-toplevel
+
+  timeout = float(getattr(cfg, "docgraph_timeout_sec", 240) or 240)
+  out_dir = str(getattr(cfg, "out_dir", "") or "/tmp/stamp/out")
+  try:
+    graph = await asyncio.wait_for(
+        asyncio.to_thread(docgraph.build, ws.root, ws.workdir, None, timeout), timeout=timeout + 60)
+  except asyncio.TimeoutError:
+    await ws.session.log(f"recon: docgraph gave up after {timeout + 60:.0f}s (one file hung); no document graph")
+    return ""
+  graph.save(os.path.join(out_dir, "docgraph.json"))
+  files = sum(1 for n in graph.nodes.values() if n.kind == "file")
+  await ws.session.log(
+      f"recon: docgraph {files} files, {len(graph.nodes)} nodes, {len(graph.edges)} edges in {graph.built_sec:.1f}s"
+      f"{' (partial)' if graph.partial else ''}, {len(graph.errors)} unreadable, {len(graph.skipped)} skipped; "
+      f"-> {os.path.join(out_dir, 'docgraph.json')}"
+  )
+  return graph.index_markdown(DOCGRAPH_INDEX_CHARS)

@@ -405,26 +405,53 @@
  {
   "clause_id": "ASHRAE 55",
   "standard": "ASHRAE 55",
-  "topic": "HVAC system selection and life-cycle cost",
-  "functions": [],
+  "topic": "Fanger PMV/PPD, ASHRAE 55-2020 Normative Appendix B / ISO 7730:2005 Annex D (same code). RH 0-1, met / HVAC system selection and life-cycle cost",
+  "functions": [
+   "mechanical_air.pmv_ppd"
+  ],
   "playbooks": [
    "hvac-lcc"
   ]
+ },
+ {
+  "clause_id": "ASHRAE 55 5.3.1",
+  "standard": "ASHRAE 55",
+  "topic": "Operative temperature to = A ta + (1 - A) tr with A = 0.5 (v < 0.2 m/s), 0.6 (0.2-0.6), 0.7 (0.6-1.0) / ASHRAE 55-2020 §5.3.1 / App. A; ISO 7726",
+  "functions": [
+   "mechanical_air.comfort_check",
+   "mechanical_air.operative_temperature_C"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "ASHRAE 62.1",
   "standard": "ASHRAE 62.1",
-  "topic": "HVAC system selection and life-cycle cost",
-  "functions": [],
+  "topic": "Ez from ASHRAE 62.1-2022 Table 6-4 (keys in EZ_TABLE_6_4); warm air = supply > 15 F above space / HVAC system selection and life-cycle cost",
+  "functions": [
+   "mechanical_air.system_ventilation_efficiency",
+   "mechanical_air.zone_air_distribution_effectiveness",
+   "mechanical_air.zone_outdoor_air"
+  ],
   "playbooks": [
    "hvac-lcc"
   ]
  },
  {
+  "clause_id": "ASHRAE 62.1 6.2.4-6",
+  "standard": "ASHRAE 62.1",
+  "topic": "System outdoor air intake Vot, ASHRAE 62.1-2022 §6.2.4-6.2.5",
+  "functions": [
+   "mechanical_air.system_outdoor_air"
+  ],
+  "playbooks": []
+ },
+ {
   "clause_id": "ASHRAE 90.1",
   "standard": "ASHRAE 90.1",
-  "topic": "Whole-plant kW/ton at a load: chiller kW + (pump and tower fan bhp * 0.7457 / motor_eff) + other, / tons / Electrical device takeoff and quantity schedule",
+  "topic": "Tower fan kWh over (airflow_fraction, hours) bins. VFD: power ~ fraction^3 (fan laws, ASHRAE HVAC Systems / Electrical device takeoff and quantity schedule",
   "functions": [
+   "heat_rejection.annual_simulation",
+   "heat_rejection.tower_fan_energy",
    "mechanical.annual_energy",
    "mechanical.plant_kw_per_ton"
   ],
@@ -489,6 +516,15 @@
   ]
  },
  {
+  "clause_id": "ASHRAE 90.1 6.5.5.4",
+  "standard": "ASHRAE 90.1",
+  "topic": "Condenser-water supply setpoint reset = clamp(T_wb + approach, min, max) (ASHRAE 90.1-2022 §6.5.5.4 requires",
+  "functions": [
+   "heat_rejection.condenser_water_setpoint_F"
+  ],
+  "playbooks": []
+ },
+ {
   "clause_id": "ASHRAE 90.1 6.5.6",
   "standard": "ASHRAE 90.1",
   "topic": "energy recovery",
@@ -496,6 +532,15 @@
   "playbooks": [
    "hvac-lcc"
   ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 Table 6.5.1.1.3",
+  "standard": "ASHRAE 90.1",
+  "topic": "High-limit shutoff setting for air economizers, ASHRAE 90.1-2022 Table 6.5.1.1.3 (same as 90.1-2016/2019):",
+  "functions": [
+   "mechanical_air.economizer_high_limit"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "ASHRAE 90.1 Table 6.8.1-1",
@@ -506,6 +551,15 @@
    "constraint-register",
    "hvac-lcc"
   ]
+ },
+ {
+  "clause_id": "ASHRAE 90.1 Table 6.8.3-1",
+  "standard": "ASHRAE 90.1",
+  "topic": "Minimum pipe insulation thickness (in) from ASHRAE 90.1-2022 Table 6.8.3-1 (same values as 90.1-2016/2019",
+  "functions": [
+   "mechanical_hydronics.pipe_insulation_thickness_in"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "ASTM A572",
@@ -557,11 +611,23 @@
  {
   "clause_id": "ASTM E119",
   "standard": "ASTM E119",
-  "topic": "Fire modelling (CFD) and fire test review",
-  "functions": [],
+  "topic": "ASTM E119 standard time-temperature curve, App. X1 eq. X1.1: T = T0 + 750 (1 - exp(-3.79553 sqrt(th))) / Fire modelling (CFD) and fire test review",
+  "functions": [
+   "fire_cfd.astm_e119_C",
+   "fire_cfd.astm_e119_F"
+  ],
   "playbooks": [
    "fire-cfd-review"
   ]
+ },
+ {
+  "clause_id": "ASTM E1355",
+  "standard": "ASTM E1355",
+  "topic": "Furnace-test vs simulation metrics (NUREG-1824 Vol. 7 §2.3; ASTM E1355): the simulation is interpolated",
+  "functions": [
+   "fire_cfd.compare_curves"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "ASTM E2074",
@@ -847,10 +913,21 @@
   ]
  },
  {
+  "clause_id": "IEEE 141 4.5",
+  "standard": "IEEE 141",
+  "topic": "Bolted fault current through series impedances: Z_total = sum(Z_i) (all in ohm referred to ``V_LL``); / add in parallel per IEEE 141 4.5",
+  "functions": [
+   "electrical_design.short_circuit_series"
+  ],
+  "playbooks": []
+ },
+ {
   "clause_id": "IEEE 1547",
   "standard": "IEEE 1547",
-  "topic": "Utility interconnection review (DER and service)",
-  "functions": [],
+  "topic": "Load-side interconnection checks for an interactive inverter, NEC 2023 705.12(B)(3) and 690.8/705.28 / Utility interconnection review (DER and service)",
+  "functions": [
+   "electrical_design.pv_interconnection_checks"
+  ],
   "playbooks": [
    "interconnection-review"
   ]
@@ -863,6 +940,24 @@
   "playbooks": [
    "interconnection-review"
   ]
+ },
+ {
+  "clause_id": "IEEE 1584",
+  "standard": "IEEE 1584",
+  "topic": "Incident energy (cal/cm2) and arc-flash boundary using the 600 V model from IEEE 1584-2018. VCB electrode",
+  "functions": [
+   "electrical_design.arc_flash_incident_energy"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "IEEE 1584 4.8",
+  "standard": "IEEE 1584",
+  "topic": "Incident energy (cal/cm2) and arc-flash boundary using the 600 V model from IEEE 1584-2018. VCB electrode / 1.0 for the typical 508 mm x 508 mm x 508 mm box; IEEE 1584-2018 4.8 for other sizes",
+  "functions": [
+   "electrical_design.arc_flash_incident_energy"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "IEEE 3002",
@@ -1078,8 +1173,11 @@
  {
   "clause_id": "NEC 215.2",
   "standard": "NEC",
-  "topic": "Low-voltage cable and feeder sizing",
-  "functions": [],
+  "topic": "Feeder OCPD rating: 125 % of continuous plus 100 % of noncontinuous load (NEC 215.2(A)(1), 215.3),",
+  "functions": [
+   "electrical_design.feeder_ocpd",
+   "electrical_design.mv_cable_select"
+  ],
   "playbooks": [
    "lv-cable-sizing"
   ]
@@ -1101,6 +1199,33 @@
   "playbooks": [
    "lv-cable-sizing"
   ]
+ },
+ {
+  "clause_id": "NEC 220",
+  "standard": "NEC",
+  "topic": "Panel/feeder load summary with NEC 220 Part III demand factors and greedy phase balancing",
+  "functions": [
+   "electrical_design.panel_schedule"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC 220.44",
+  "standard": "NEC",
+  "topic": "Nondwelling receptacle demand, NEC 220.44 / Table 220.44: first 10 kVA at 100 %, remainder at 50 %",
+  "functions": [
+   "electrical_design.receptacle_demand_VA"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC 220.56",
+  "standard": "NEC",
+  "topic": "Commercial kitchen equipment demand, NEC 220.56 / Table 220.56, VA",
+  "functions": [
+   "electrical_design.kitchen_demand_VA"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "NEC 230.71",
@@ -1289,6 +1414,15 @@
   ]
  },
  {
+  "clause_id": "NEC 392.22",
+  "standard": "NEC",
+  "topic": "Cable tray fill per NEC 392.22 (ladder / ventilated trough tray), or conduit fill via",
+  "functions": [
+   "electrical_design.conduit_and_tray_fill"
+  ],
+  "playbooks": []
+ },
+ {
   "clause_id": "NEC 406.9",
   "standard": "NEC",
   "topic": "Electrical device takeoff and quantity schedule",
@@ -1349,6 +1483,15 @@
   ]
  },
  {
+  "clause_id": "NEC 690.8",
+  "standard": "NEC",
+  "topic": "Load-side interconnection checks for an interactive inverter, NEC 2023 705.12(B)(3) and 690.8/705.28",
+  "functions": [
+   "electrical_design.pv_interconnection_checks"
+  ],
+  "playbooks": []
+ },
+ {
   "clause_id": "NEC 705",
   "standard": "NEC",
   "topic": "Utility interconnection review (DER and service)",
@@ -1356,6 +1499,15 @@
   "playbooks": [
    "interconnection-review"
   ]
+ },
+ {
+  "clause_id": "NEC 705.12(B)(3)",
+  "standard": "NEC",
+  "topic": "Load-side interconnection checks for an interactive inverter, NEC 2023 705.12(B)(3) and 690.8/705.28",
+  "functions": [
+   "electrical_design.pv_interconnection_checks"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "NEC 705.13",
@@ -1369,8 +1521,10 @@
  {
   "clause_id": "NEC 705.28",
   "standard": "NEC",
-  "topic": "Utility interconnection review (DER and service)",
-  "functions": [],
+  "topic": "Load-side interconnection checks for an interactive inverter, NEC 2023 705.12(B)(3) and 690.8/705.28 / Utility interconnection review (DER and service)",
+  "functions": [
+   "electrical_design.pv_interconnection_checks"
+  ],
   "playbooks": [
    "interconnection-review"
   ]
@@ -1392,6 +1546,42 @@
   "playbooks": [
    "interconnection-review"
   ]
+ },
+ {
+  "clause_id": "NEC Table 220.42",
+  "standard": "NEC",
+  "topic": "General lighting demand load, NEC 2023 Table 220.42(A) (2020 Table 220.42), VA",
+  "functions": [
+   "electrical_design.lighting_demand_VA"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 220.42(A)",
+  "standard": "NEC",
+  "topic": "General lighting demand load, NEC 2023 Table 220.42(A) (2020 Table 220.42), VA",
+  "functions": [
+   "electrical_design.lighting_demand_VA"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 220.44",
+  "standard": "NEC",
+  "topic": "Nondwelling receptacle demand, NEC 220.44 / Table 220.44: first 10 kVA at 100 %, remainder at 50 %",
+  "functions": [
+   "electrical_design.receptacle_demand_VA"
+  ],
+  "playbooks": []
+ },
+ {
+  "clause_id": "NEC Table 220.56",
+  "standard": "NEC",
+  "topic": "Commercial kitchen equipment demand, NEC 220.56 / Table 220.56, VA",
+  "functions": [
+   "electrical_design.kitchen_demand_VA"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "NEC Table 250.122",
@@ -1457,6 +1647,15 @@
   "playbooks": [
    "lv-cable-sizing"
   ]
+ },
+ {
+  "clause_id": "NEC Table 310.60",
+  "standard": "NEC",
+  "topic": "Smallest 15 kV class copper cable from the PLACEHOLDER table ``mv_ampacity_15kv.csv`` with / three single conductors in underground ducts, NEC Table 310.60(C",
+  "functions": [
+   "electrical_design.mv_cable_select"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "NEC Table 310.60(C)(67)",
@@ -1536,11 +1735,22 @@
  {
   "clause_id": "NFPA 70E",
   "standard": "NFPA 70E",
-  "topic": "Division 26 specification review and editing",
-  "functions": [],
+  "topic": "Arc-rated PPE level for an incident energy: 0 (<= 1.2 cal/cm2, no arc-rated PPE required, NFPA 70E / Division 26 specification review and editing",
+  "functions": [
+   "electrical_design.ppe_category_70E"
+  ],
   "playbooks": [
    "division-26-specs"
   ]
+ },
+ {
+  "clause_id": "NFPA 70E 130.5",
+  "standard": "NFPA 70E",
+  "topic": "Incident energy (cal/cm2) and arc-flash boundary using the 600 V model from IEEE 1584-2018. VCB electrode",
+  "functions": [
+   "electrical_design.arc_flash_incident_energy"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "NFPA 72",
@@ -1564,11 +1774,23 @@
  {
   "clause_id": "NFPA 92",
   "standard": "NFPA 92",
-  "topic": "Fire modelling (CFD) and fire test review",
-  "functions": [],
+  "topic": "Axisymmetric plume mass flow (NFPA 92-2021 eqs. 5.5.1.1a/b, Heskestad): limiting elevation / Fire modelling (CFD) and fire test review",
+  "functions": [
+   "fire_cfd.plume_mass_flow",
+   "fire_cfd.smoke_layer_height_m"
+  ],
   "playbooks": [
    "fire-cfd-review"
   ]
+ },
+ {
+  "clause_id": "NFPA 92 4.5.2",
+  "standard": "NFPA 92",
+  "topic": "Compare conditions at head height (1.8 m) against tenability limits (TENABILITY_LIMITS, override via / NFPA 92 §4.5.2",
+  "functions": [
+   "fire_cfd.tenability_check"
+  ],
+  "playbooks": []
  },
  {
   "clause_id": "OSHA 1910.1200",

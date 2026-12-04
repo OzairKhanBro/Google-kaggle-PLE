@@ -37,6 +37,7 @@ async def test_inject_picks_matching_wheel_dir(tmp_path, monkeypatch):
   site = await inject.ship(s, _briefing("3.11.4"), cfg)
   assert site == inject.SITE and cfg.site_dir == inject.SITE
   names = _names(s)
+  assert "toolkit/schemas/scene.schema.json" in names
   assert "foo/__init__.py" in names and "foo-1.0.dist-info/METADATA" in names
   assert "toolkit/engcalc/units.py" in names and "toolkit/__init__.py" in names
   assert any(n.startswith("toolkit/data/") and n.endswith(".csv") for n in names)

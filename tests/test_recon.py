@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import time
 
 from stamp import recon
 from stamp.config import Config
@@ -34,6 +37,10 @@ def test_deliverables_drops_existing_inputs_unless_keyed():
   text = "Drawings are in /app/input/plans.pdf. Update /app/input/template.xlsx and save it in place."
   found = recon.deliverables(text, existing={"/app/input/plans.pdf", "/app/input/template.xlsx"})
   assert found == ["/app/input/template.xlsx"]
+
+
+def test_create_named_file_in_workdir():
+  assert recon.deliverables("Create a file named `memo.txt` in the current working directory (`/app`).") == ["memo.txt"]
 
 
 def _session(tree: str = "", pip_json: str | None = None, python: str = "3.11.4") -> ExecSession:
@@ -134,3 +141,145 @@ async def test_briefing_markdown_is_compact():
   assert "/filesystem/x__blind/output/submission.zip" in md
   assert "numpy 1.26.4" in md and "pkg7 " not in md and "300 other" in md
   assert "dxf" in md and "model.ifc" in md and "3.11.4" in md
+
+
+# --- [rev] concurrency, mirror ownership and the document graph ----------------------
+
+
+class _FakeWS:
+  """Workspace double: `mirror` sleeps, then writes one markdown file into `root`."""
+
+  delay = 0.15
+  ok = True
+
+  def __init__(self, session, workdir, root):
+    self.session, self.workdir, self.root = session, workdir, root
+    self.mirrored = False
+
+  async def mirror(self, max_mb):
+    await asyncio.sleep(self.delay)
+    if not self.ok:
+      return False
+    os.makedirs(os.path.join(self.root, "input"), exist_ok=True)
+    with open(os.path.join(self.root, "input", "spec.md"), "w", encoding="utf-8") as fh:
+      fh.write("# Spec\nFoundation plan: see S-201. Unit AHU-1 on level 2.\n")
+    self.mirrored = True
+    return True
+
+  def local(self, path):
+    return None
+
+
+async def _fake_ship(session, briefing, cfg=None):
+  await asyncio.sleep(0.15)
+  if cfg is not None:
+    cfg.site_dir = "/tmp/stamp/site"
+  return "/tmp/stamp/site"
+
+
+class _SlowLLM:
+  async def chat(self, *args, **kwargs):
+    await asyncio.sleep(0.15)
+    return None
+
+
+def _cfg(tmp_path, **kw) -> Config:
+  cfg = Config(model_name="m", base_url="http://fake/v1", api_key="x")
+  cfg.ws_root, cfg.out_dir = str(tmp_path / "ws"), str(tmp_path / "out")
+  for k, v in kw.items():
+    setattr(cfg, k, v)
+  return cfg
+
+
+async def test_recon_branches_run_concurrently(tmp_path):
+  cfg = _cfg(tmp_path, docgraph=False)
+  s = _session(TREE, None)
+  t0 = time.monotonic()
+  b = await recon.probe(s, {}, llm=_SlowLLM(), cfg=cfg, workspace=_FakeWS, ship=_fake_ship)
+  wall = time.monotonic() - t0
+  assert wall < 0.35, f"mirror, inject and vision ran serially ({wall:.2f}s)"
+  assert isinstance(b.workspace, _FakeWS) and b.workspace.mirrored is True
+  assert b.site_dir == "/tmp/stamp/site" and cfg.site_dir == "/tmp/stamp/site"
+  assert b.vision_ok is True and b.docgraph_index == ""
+
+
+async def test_recon_builds_docgraph_after_mirror(tmp_path):
+  cfg = _cfg(tmp_path)
+  s = _session(TREE, None)
+  b = await recon.probe(s, {}, llm=None, cfg=cfg, workspace=_FakeWS, ship=None)
+  assert "S-201" in b.docgraph_index and "AHU-1" in b.docgraph_index
+  assert os.path.isfile(os.path.join(cfg.out_dir, "docgraph.json"))
+  assert "S-201" in b.markdown() and "doc_find" in b.markdown()
+  assert any("docgraph" in line for line in s.logs)
+
+
+async def test_recon_docgraph_knob_off_and_unmirrored(tmp_path, monkeypatch):
+  cfg = _cfg(tmp_path, docgraph=False)
+  s = _session(TREE, None)
+  b = await recon.probe(s, {}, llm=None, cfg=cfg, workspace=_FakeWS, ship=None)
+  assert b.docgraph_index == "" and not os.path.exists(os.path.join(cfg.out_dir, "docgraph.json"))
+  monkeypatch.setattr(_FakeWS, "ok", False)
+  cfg = _cfg(tmp_path / "b")
+  b = await recon.probe(s, {}, llm=None, cfg=cfg, workspace=_FakeWS, ship=None)
+  assert b.workspace is None and b.docgraph_index == ""
+
+
+async def test_recon_survives_mirror_and_ship_failures(tmp_path):
+  class Boom(_FakeWS):
+    async def mirror(self, max_mb):
+      raise RuntimeError("tar missing")
+
+  async def bad_ship(session, briefing, cfg=None):
+    raise RuntimeError("no space")
+
+  cfg = _cfg(tmp_path)
+  s = _session(TREE, None)
+  b = await recon.probe(s, {}, llm=None, cfg=cfg, workspace=Boom, ship=bad_ship)
+  assert b.workspace is None and b.site_dir == "" and b.python == "3.11.4"
+  assert any("tar missing" in line for line in s.logs) and any("no space" in line for line in s.logs)
+
+
+# --- [rev] task kind and discipline hint (A6) -------------------------------------------
+
+
+def test_task_kind_world_from_mcp_or_roots():
+  blind = "Save the calc to /app/output/calc.xlsx."
+  assert recon.classify_kind(blind, ["/app/output/calc.xlsx"], []) == "blind"
+  # any MCP server makes it a world task
+  assert recon.classify_kind(blind, ["/app/output/calc.xlsx"], [{"name": "crm", "url": "http://mcp/crm"}]) == "world"
+  # a deliverable that is a directory root (trailing slash, no extension, or app state)
+  assert recon.classify_kind("Update the drawings under /app/output/.", ["/app/output/"], []) == "world"
+  assert recon.classify_kind("Fix the project in /filesystem/proj.", ["/filesystem/proj"], []) == "world"
+  assert recon.classify_kind("Edit the app state.", ["/app/.apps_data/db.json"], []) == "world"
+  # the instruction alone naming a root (no parsed deliverables) also counts
+  assert recon.classify_kind("Organise the files under /filesystem/ as described.", [], []) == "world"
+
+
+def test_task_kind_geometry_from_ifc_deliverable():
+  assert recon.classify_kind("Export the model to /app/output/model.ifc.", ["/app/output/model.ifc"], []) == "geometry"
+  routing = "Write solution.py under output/ that routes the duct around the clash with the beam in the IFC model."
+  assert recon.classify_kind(routing, ["output/solution.py"], []) == "geometry"
+  plain = "Write solution.py under output/ that computes the footing bearing pressure."
+  assert recon.classify_kind(plain, ["output/solution.py"], []) == "blind"
+  # world wins over geometry when both apply
+  assert recon.classify_kind(routing, ["output/solution.py", "/app/output/"], []) == "world"
+  assert recon.classify_kind(routing, ["output/model.ifc"], [{"url": "http://mcp/x"}]) == "world"
+
+
+def test_discipline_hint_from_keywords():
+  assert recon.discipline_hint("Size the beam and column for the factored moment and shear; check deflection.") == "structural"
+  assert recon.discipline_hint("Select the feeder conduit and breaker; check ampacity and voltage drop per NEC.") == "electrical"
+  assert recon.discipline_hint("Size the supply duct and the pump head for the chiller loop; HVAC per ASHRAE.") == "mechanical"
+  assert recon.discipline_hint("Design the stormwater culvert and the pavement section for the site grading.") == "civil"
+  assert recon.discipline_hint("Write a short memo.") == ""
+
+
+async def test_probe_sets_kind_and_discipline():
+  s = _session(TREE, None)  # INSTRUCTION: submission.zip + solution.py, no MCP, footing design
+  b = await recon.probe(s, {}, llm=None)
+  assert b.kind == "blind" and b.discipline_hint == "structural"
+  assert "blind" in b.markdown() and "structural" in b.markdown()
+  s2 = _session(TREE, None)
+  s2.instruction = "Export the storeys to /filesystem/x__blind/output/model.ifc and route the pipe."
+  b2 = await recon.probe(s2, {}, llm=None)
+  assert b2.kind == "geometry"

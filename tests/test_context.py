@@ -33,7 +33,7 @@ def test_estimate_tokens_counts_chars_and_images():
       {"type": "text", "text": "b" * 35},
       {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "Z" * 50_000}},
   ]})
-  assert 1090 <= h.estimate_tokens() <= 1150
+  assert 1650 <= h.estimate_tokens() <= 1750
 
 
 def test_set_system_and_task_positions():

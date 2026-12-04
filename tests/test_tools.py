@@ -147,7 +147,7 @@ async def test_write_and_edit_file(tmp_path):
   tb, session, _ = make(tmp_path)
   await tb.call("write_file", {"path": "out/a.txt", "content": "hello world\n"}, deadline())
   assert session.files["/app/out/a.txt"] == b"hello world\n"
-  assert any(e.startswith("mkdir -p '/app/out'") for e in session.execs)
+  assert not session.execs
   await tb.call("write_file", {"path": "out/a.txt", "content": "more\n", "append": True}, deadline())
   assert session.files["/app/out/a.txt"] == b"hello world\nmore\n"
   result = await tb.call(
@@ -289,12 +289,23 @@ async def test_bad_tool_args_returns_error_result(tmp_path):
   assert session.execs == []
 
 
+async def test_clause_find_formats_hits(tmp_path):
+  tb, _, _ = make(tmp_path)
+  res = await tb.call("clause_find", {"topic": "NEC 310.16"}, deadline())
+  lines = res.text.splitlines()
+  assert lines[0] == "clause | functions | playbooks"
+  assert "NEC Table 310.16" in res.text and "electrical.ampacity_table" in res.text
+  assert "lv-cable-sizing" in res.text
+  assert (await tb.call("clause_find", {"topic": ""}, deadline())).text.startswith("error:")
+  assert "no clauses match" in (await tb.call("clause_find", {"topic": "zzqq"}, deadline())).text
+
+
 def test_ro_role_has_no_write_tools(tmp_path):
   tb, _, _ = make(tmp_path)
   ro = {s["function"]["name"] for s in tb.schemas("ro")}
   rw = {s["function"]["name"] for s in tb.schemas("rw")}
   assert ro == set(RO_TOOLS) == {
-      "read_file", "view_image", "hpython", "mcp_find", "playbook", "ledger", "note"
+      "read_file", "view_image", "hpython", "mcp_find", "doc_find", "playbook", "clause_find", "ledger", "note"
   }
   assert not ro & {"bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call"}
   assert ro < rw
@@ -303,3 +314,35 @@ def test_ro_role_has_no_write_tools(tmp_path):
     assert s["type"] == "function" and s["function"]["parameters"]["type"] == "object"
   hp = next(s for s in tb.schemas("ro") if s["function"]["name"] == "hpython")
   assert "read-only" in hp["function"]["description"].lower()
+
+
+# --- doc_find ------------------------------------------------------------------
+
+
+def _graph_at(out_dir):
+  import os
+  from stamp import docgraph
+
+  root = os.path.join(os.path.dirname(out_dir), "mirror")
+  os.makedirs(os.path.join(root, "input"), exist_ok=True)
+  with open(os.path.join(root, "input", "notes.md"), "w", encoding="utf-8") as fh:
+    fh.write("# Notes\nFoundation plan: see S-201. AHU-1 serves level 2.\n")
+  return docgraph.build(root, workdir="/app", out_dir=out_dir)
+
+
+async def test_doc_find_formats_hits_for_view_image(tmp_path):
+  tb, _, cfg = make(tmp_path)
+  _graph_at(cfg.out_dir)  # written to <out_dir>/docgraph.json; the toolbox loads it lazily
+  r = await tb.call("doc_find", {"query": "AHU-1"}, deadline())
+  assert "/app/input/notes.md" in r.text and "AHU-1" in r.text
+  assert "view_image(" not in r.text  # markdown hits have no page/bbox to zoom into
+  r = await tb.call("doc_find", {"query": "nothing matches zzz"}, deadline())
+  assert "no hits" in r.text
+  names = {s["function"]["name"] for s in tb.schemas("ro")} & {s["function"]["name"] for s in tb.schemas("rw")}
+  assert "doc_find" in names
+
+
+async def test_doc_find_without_graph_says_so(tmp_path):
+  tb, _, _ = make(tmp_path)
+  r = await tb.call("doc_find", {"query": "S-201"}, deadline())
+  assert "no document graph" in r.text

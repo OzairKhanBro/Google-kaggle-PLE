@@ -54,6 +54,8 @@ Producing or reviewing MEP (duct, pipe, cable tray, conduit, sprinkler) routing 
 
 ## Toolkit
 - `cad`: IFC4 authoring (project/site/building/storey, ducts, pipes, trays, sprinklers), IFC read/summary, DXF extraction of walls and gridlines, AABB and mesh clash checks, orthogonal A* router on a voxel grid with keep-outs.
+- `scene`: validation and IFC4 compilation from a JSON spec. Read `toolkit/schemas/scene.schema.json` from the installed toolkit. Use `compile_ifc` for IFC, `to_solution_py` for a standalone generator, and `cad_render.compile_dxf` for a storey plan.
+- `cad_graph.ifc_graph` and `cad_render`: verify system and storey containment, render plans or IFC sections, and highlight routed elements.
 - `units`: in/mm, ft/m, slope conversions.
 - `docs_io`: schedule extraction; xlsx quantity export; zip build with validation.
 - `selfcheck`: IFC parse and storey check; `register` for assumptions and clearances.

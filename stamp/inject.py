@@ -1,7 +1,7 @@
 """Toolkit injection into the task container (spec 3.3, injection fallback).
 
 `ship(session, briefing, cfg)` builds a gzip tar in memory from
-`toolkit/__init__.py`, `toolkit/engcalc/` and `toolkit/data/` (always) plus
+`toolkit/__init__.py`, `toolkit/engcalc/`, `toolkit/data/` and `toolkit/schemas/` (always) plus
 every wheel under `toolkit/wheels/<tag>/` when `<tag>` matches the task
 interpreter (`briefing.python_tag`), unzipped into site-packages layout.
 The tar goes to `/tmp/stamp/payload.tgz` via `write_file` and is extracted
@@ -25,7 +25,7 @@ from stamp import taskbridge
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT = HARNESS_ROOT / "toolkit"
 WHEEL_ROOT = TOOLKIT / "wheels"
-PURE_DIRS = ("engcalc", "data")
+PURE_DIRS = ("engcalc", "data", "schemas")
 SITE = "/tmp/stamp/site"
 PAYLOAD = "/tmp/stamp/payload.tgz"
 MAX_SHIP_BYTES = 120 * 2**20  # spec 3.3.1: <= 120 MB shipped per task (uncompressed)

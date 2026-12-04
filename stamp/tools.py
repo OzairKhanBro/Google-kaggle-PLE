@@ -21,6 +21,7 @@ import dataclasses
 import json
 import os
 import re
+import signal
 import sys
 import time
 from pathlib import Path
@@ -31,12 +32,14 @@ from stamp import paths, taskbridge, tools_docs
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 PLAYBOOK_DIR = HARNESS_ROOT / "toolkit" / "playbooks"
 DEFAULT_OUT_DIR = "/tmp/stamp/out"
-DEFAULT_WS_ROOT = "/tmp/ws"
+DEFAULT_WS_ROOT = os.path.join(os.path.expanduser("~"), "ws")  # [rev] $HOME/ws
 DEFAULT_TIMEOUT = 120
 MAX_TIMEOUT = 600
 DEADLINE_MARGIN = 30  # seconds kept back from any tool timeout
+OUTPUT_BYTES = 8 * 1024**2
+STRUCTURED_BYTES = 50 * 1024**2
 MCP_TOP = 10
-RO_TOOLS = ("read_file", "view_image", "hpython", "mcp_find", "playbook", "ledger", "note")
+RO_TOOLS = ("read_file", "view_image", "hpython", "mcp_find", "doc_find", "playbook", "clause_find", "ledger", "note")
 RW_ONLY = ("bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call")
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -100,13 +103,16 @@ class Toolbox:
     self.out_dir = str(getattr(cfg, "out_dir", "") or DEFAULT_OUT_DIR)
     self.ws_root = str(getattr(cfg, "ws_root", "") or DEFAULT_WS_ROOT)
     self._spill_n = 0
+    self.mcp_writes = 0  # MCP tool calls that returned without error (world-mode acceptance, A7)
     self._catalog: list[dict[str, Any]] | None = None
     self._clients: dict[str, Any] = {}
+    self.docgraph: Any = None  # `stamp.docgraph.DocGraph`; loaded lazily from <out_dir>/docgraph.json
     self._handlers: dict[str, Callable[..., Any]] = {
         "bash": self.bash, "python": self.python, "hpython": self.hpython,
         "read_file": self.read_file, "write_file": self.write_file, "edit_file": self.edit_file,
         "view_image": self.view_image, "push": self.push, "pull": self.pull,
         "mcp_find": self.mcp_find, "mcp_call": self.mcp_call, "playbook": self.playbook,
+        "clause_find": self.clause_find, "doc_find": self.doc_find,
         "ledger": self.ledger, "note": self.note,
     }
 
@@ -118,7 +124,7 @@ class Toolbox:
     rw = "rw" in roles
     names = list(RO_TOOLS) + (list(RW_ONLY) if rw else [])
     order = ["bash", "python", "hpython", "read_file", "write_file", "edit_file", "view_image",
-             "push", "pull", "mcp_find", "mcp_call", "playbook", "ledger", "note"]
+             "push", "pull", "mcp_find", "mcp_call", "doc_find", "playbook", "clause_find", "ledger", "note"]
     all_schemas = self._schemas(readonly=not rw)
     return [all_schemas[n] for n in order if n in names]
 
@@ -158,11 +164,25 @@ class Toolbox:
                        "their input schemas.", {"query": _STR}, ["query"]),
         "mcp_call": _s("mcp_call", "Call an MCP tool (server and tool names from mcp_find).",
                        {"server": _STR, "tool": _STR, "arguments": {"type": "object"}}, ["server", "tool"]),
+        "doc_find": _s("doc_find", "Search the document graph built over the input set (sheet refs such as "
+                       "S-201 or detail 3/A-501, code clauses such as ASCE 7 \u00a712.8 or NEC 310.16, grid labels, "
+                       "equipment tags such as AHU-1, headings, words). Returns file, page, bbox and snippet per hit "
+                       "plus a ready-to-call view_image(..., zoom_box=...) line.", {"query": _STR}, ["query"]),
         "playbook": _s("playbook", "Read an engineering playbook by name; empty name lists the index.",
                        {"name": _STR}, []),
+        "clause_find": _s("clause_find", "Find code clauses by topic or clause id (e.g. 'diaphragm shear', "
+                          "'NEC 310.16'); returns `clause | functions | playbooks` so you can cite the "
+                          "clause, call the engcalc function and read the playbook.",
+                          {"topic": _STR}, ["topic"]),
         "ledger": _s("ledger", "Add or update a constraint row. action: add|update|list; status: "
                      "open|met|violated|n/a; evidence: how it was checked.",
-                     {"action": _STR, "id": _STR, "text": _STR, "status": _STR, "evidence": _STR},
+                     {"action": _STR, "id": _STR, "requirement": _STR, "text": _STR,
+                      "kind": {"type": "string", "enum": ["numeric", "presence", "clause", "scope"]},
+                      "hard": {"type": "boolean"}, "required": _STR, "provided": _STR, "unit": _STR,
+                      "source": {"type": "object", "properties": {"file": _STR, "page": _STR, "clause": _STR}},
+                      "check": {"type": "object", "properties": {
+                          "mode": {"type": "string", "enum": ["python", "manual", "n/a"]}, "code": _STR}},
+                      "check_code": _STR, "status": _STR, "evidence": _STR, "deliverable": _STR},
                      ["action"]),
         "note": _s("note", "Save a durable note that survives context compaction.", {"text": _STR}, ["text"]),
     }
@@ -202,7 +222,7 @@ class Toolbox:
     self._spill_n += 1
     spill = os.path.join(self.out_dir, f"{self._spill_n}.txt")
     with open(spill, "w", encoding="utf-8", errors="replace") as fh:
-      fh.write(text)
+      fh.write(text[:OUTPUT_BYTES // 4])
     return middle_cut(text, limit, f"; full output: {spill} (harness-side; read with hpython)")
 
   def _path(self, path: Any) -> str:
@@ -253,23 +273,40 @@ class Toolbox:
 
   async def hpython(self, code: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
     os.makedirs(self.ws_root, exist_ok=True)
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(HARNESS_ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    env.setdefault("MPLBACKEND", "Agg")
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if key in os.environ}
+    env.update(PYTHONPATH=str(HARNESS_ROOT), MPLBACKEND="Agg")
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-c", code, cwd=self.ws_root, env=env,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
     )
     timeout = self._timeout(timeout_sec, _deadline)
+    out = bytearray()
+    timed_out, truncated = False, False
     try:
-      out, _ = await asyncio.wait_for(proc.communicate(), timeout)
-      timed_out = False
-    except asyncio.TimeoutError:
-      proc.kill()
-      out, _ = await proc.communicate()
+      async with asyncio.timeout(timeout):
+        while chunk := await proc.stdout.read(65536):
+          remaining = OUTPUT_BYTES - len(out)
+          out.extend(chunk[:remaining])
+          if len(chunk) > remaining:
+            truncated = True
+            break
+        if not truncated:
+          await proc.wait()
+    except TimeoutError:
       timed_out = True
+    finally:
+      if timed_out or truncated or proc.returncode is None:
+        try:
+          os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+          pass
+        # Drain the pipe so asyncio's subprocess transport can finish closing.
+        while await proc.stdout.read(65536):
+          pass
+        await proc.wait()
     text = self._exec_text({
         "output": out.decode("utf-8", "replace"), "exit_code": proc.returncode, "timed_out": timed_out,
+        "truncated": truncated,
     })
     if timed_out:
       text += f" (after {timeout}s)"
@@ -294,10 +331,12 @@ class Toolbox:
   async def _structured(self, full: str) -> str:
     local, temp = await self._local_copy(full)
     try:
+      if os.path.getsize(local) > STRUCTURED_BYTES:
+        return "[file exceeds the structured read limit; use hpython to inspect selected records]"
       return tools_docs.summarize(local)
     except Exception as exc:  # pylint: disable=broad-except
       with open(local, "rb") as fh:
-        raw = fh.read()
+        raw = fh.read(min(OUTPUT_BYTES, 2 * self.cfg.result_chars))
       return f"[structural summary failed: {type(exc).__name__}: {exc}; raw text follows]\n" + raw.decode(
           "utf-8", "replace")
     finally:
@@ -306,9 +345,6 @@ class Toolbox:
 
   async def write_file(self, path: str, content: str, append: bool = False, *, _deadline: float) -> ToolResult:
     full = self._writable(path)
-    parent = os.path.dirname(full)
-    if parent and parent != self.session.workdir.rstrip("/"):
-      await self.session.exec(f"mkdir -p {sq(parent)}", timeout_sec=30)
     size = await self.session.write_file(full, content, append=bool(append))
     return ToolResult(f"{'appended to' if append else 'wrote'} {full} ({size} bytes)")
 
@@ -420,6 +456,8 @@ class Toolbox:
       body = json.dumps(result, default=str)
     if isinstance(result, dict) and result.get("isError"):
       body = "error: MCP tool reported an error:\n" + body
+    else:
+      self.mcp_writes += 1
     return ToolResult(self._truncate(body))
 
   # --- playbook / hooks -----------------------------------------------------------
@@ -435,6 +473,42 @@ class Toolbox:
     if not target.is_file():
       return ToolResult(f"error: no playbook {name or 'INDEX'!r}; call playbook with an empty name for the list")
     return ToolResult(self._truncate(target.read_text(encoding="utf-8")))
+
+  async def clause_find(self, topic: str, *, _deadline: float) -> ToolResult:
+    from toolkit.engcalc import clauses  # harness-side only; keeps import cost off other tools
+
+    topic = str(topic or "").strip()
+    if not topic:
+      return ToolResult("error: clause_find needs a topic or clause id, e.g. 'diaphragm shear' or 'NEC 310.16'")
+    hits = clauses.find(topic, k=8)
+    if not hits:
+      return ToolResult(f"no clauses match {topic!r}; try other words or a standard name (e.g. 'ASCE 7')")
+    lines = ["clause | functions | playbooks"]
+    for h in hits:
+      lines.append(f"{h['clause_id']} ({h['topic'][:80]}) | {', '.join(h['functions']) or '-'} | "
+                   f"{', '.join(h['playbooks']) or '-'}")
+    return ToolResult(self._truncate("\n".join(lines)))
+
+  async def doc_find(self, query: str, *, _deadline: float) -> ToolResult:
+    graph = self._docgraph()
+    if graph is None:
+      return ToolResult("no document graph for this task (input set not mirrored or STAMP_DOCGRAPH off); "
+                        "use read_file / view_image directly")
+    from stamp import docgraph  # pylint: disable=import-outside-toplevel
+
+    hits = graph.find(str(query or ""), k=10)
+    return ToolResult(self._truncate(docgraph.format_hits(hits)))
+
+  def _docgraph(self) -> Any:
+    if not getattr(self.cfg, "docgraph", True):
+      return None
+    if self.docgraph is None:
+      path = os.path.join(self.out_dir, "docgraph.json")
+      if os.path.isfile(path):
+        from stamp import docgraph  # pylint: disable=import-outside-toplevel
+
+        self.docgraph = docgraph.DocGraph.load(path)
+    return self.docgraph
 
   async def ledger(self, *, _deadline: float, **row: Any) -> ToolResult:
     hook = self.hooks.get("ledger")

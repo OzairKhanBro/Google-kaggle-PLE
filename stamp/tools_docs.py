@@ -66,18 +66,21 @@ def pdf_pages_text(local: str, pages: list[int] | None = None) -> str:
 
 
 def xlsx_summary(local: str) -> str:
-  from toolkit.engcalc.docs_io import xlsx_dump
+  from openpyxl import load_workbook
 
   out = []
-  for title, rows in xlsx_dump(local).items():
-    width = max((len(r) for r in rows), default=0)
-    out.append(f"=== sheet {title!r}: {len(rows)} rows x {width} cols ===")
-    for r in rows[:MAX_ROWS]:
-      cells = ["" if c is None else str(c) for c in r[:MAX_COLS]]
-      if any(cells):
-        out.append("\t".join(cells))
-    if len(rows) > MAX_ROWS:
-      out.append(f"... {len(rows) - MAX_ROWS} more rows")
+  workbook = load_workbook(local, read_only=True, data_only=False)
+  try:
+    for sheet in workbook.worksheets:
+      out.append(f"=== sheet {sheet.title!r}: {sheet.max_row or '?'} rows x {sheet.max_column or '?'} cols ===")
+      for row in sheet.iter_rows(max_row=MAX_ROWS, max_col=MAX_COLS, values_only=True):
+        cells = ["" if c is None else str(c) for c in row]
+        if any(cells):
+          out.append("\t".join(cells).rstrip("\t"))
+      if sheet.max_row and sheet.max_row > MAX_ROWS:
+        out.append(f"... {sheet.max_row - MAX_ROWS} more rows")
+  finally:
+    workbook.close()
   return "\n".join(out) if out else "(empty workbook)"
 
 

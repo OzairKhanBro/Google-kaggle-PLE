@@ -281,7 +281,7 @@ def ppe_category_70E(E_cal_cm2: float) -> int | None:
 def arc_flash_incident_energy(I_bf_kA: float, V_LL: float, gap_mm: float = 32.0, D_mm: float = 457.2,
                               t_clear_s: float = 0.2, t_clear_min_s: float | None = None,
                               enclosure_CF: float = 1.0) -> ArcFlashResult:
-    """Incident energy (cal/cm2) and arc-flash boundary, IEEE 1584-2018 600 V model, VCB electrode
+    """Incident energy (cal/cm2) and arc-flash boundary using the 600 V model from IEEE 1584-2018. VCB electrode
     configuration, simplified for 208-600 V three-phase equipment. ESTIMATE: see simplifications below.
 
     Inputs: ``I_bf_kA`` bolted three-phase fault current at the bus (kA rms sym), ``V_LL`` open-circuit

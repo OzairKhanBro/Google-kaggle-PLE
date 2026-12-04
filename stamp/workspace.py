@@ -1,15 +1,19 @@
 """Workspace mirror: the task's input tree copied harness-side, and file transfer both ways (spec 3.3).
 
-`Workspace(session, workdir, root="/tmp/ws")`:
-- `mirror(max_mb)`: when `du` says the tree (minus excluded dirs) fits, tars it in
-  the task container, base64-encodes and splits the stream into <= 8 MB parts
-  under `/tmp/stamp/x/`, pulls each part with `read_file`, checks every part's
-  sha256 against the container's `sha256sum`, then extracts under `root`.
+`Workspace(session, workdir, root="$HOME/ws")`:
+- `mirror(max_mb)`: when `du` says the tree (minus excluded dirs) fits, the
+  task container runs `tar cf - . | split -b 8M - /tmp/stamp/chunks/c.` and
+  reports the sha256 of the whole stream; each chunk is fetched with
+  `read_file` (<= 10 MB), streamed straight into a tar extractor under `root`
+  and deleted on both sides as soon as it is consumed, so the archive and the
+  extracted tree never coexist (peak resident ~ one chunk + the tree). The
+  running sha256 of the stream is compared with the container's at the end; a
+  mismatch removes the partial tree.
 - `local(path)`: mirror path for a task-container path under `workdir`, or
   `None` (not mirrored, outside `workdir`, or on the deny-list).
 - `push(path)`: mirror -> task container (`write_file` in 8 MB appends, then
   `sha256sum` compared with the local digest).
-- `pull(path)`: task container -> mirror (`read_file`, or `split` parts for
+- `pull(path)`: task container -> mirror (`read_file`, or `split` chunks for
   files over the 10 MB single-read limit), sha256-verified.
 
 Excluded from the mirror: `tools/`, `.apps_data/`, `node_modules/`,
@@ -18,34 +22,73 @@ Excluded from the mirror: `tools/`, `.apps_data/`, `node_modules/`,
 
 from __future__ import annotations
 
-import base64
+import asyncio
 import hashlib
 import io
 import os
 import posixpath
+import queue
 import re
+import shutil
 import tarfile
+import threading
 from typing import Any
 
 from stamp import paths, recon, taskbridge
 
-CHUNK = 8_000_000  # bytes per transfer part (under the 10 MB read/write limits)
+CHUNK = 8_000_000  # bytes per push/pull part (under the 10 MB read/write limits)
+SPLIT_SIZE = "8M"  # `split -b` for the mirror stream: 8 MiB = 8,388,608 bytes, still under the read limit
 READ_LIMIT = 10_000_000  # one `read_file` returns at most this many bytes
-PART_DIR = "/tmp/stamp/x"
+CHUNK_DIR = "/tmp/stamp/chunks"
+PART_DIR = CHUNK_DIR  # kept for callers of the old name
 _SHA_LINE = re.compile(r"^([0-9a-f]{64})\s+\*?(\S.*)$", re.M)
+_SHA_ONLY = re.compile(r"^([0-9a-f]{64})\s", re.M)
 
 
 def sq(text: str) -> str:
   return "'" + str(text).replace("'", "'\\''") + "'"
 
 
+def default_root() -> str:
+  return os.path.join(os.path.expanduser("~"), "ws")
+
+
+class _ChunkStream(io.RawIOBase):
+  """Blocking file-like object fed chunk by chunk from the event loop (tarfile reads it in a thread)."""
+
+  def __init__(self) -> None:
+    super().__init__()
+    self.q: queue.Queue = queue.Queue(maxsize=1)
+    self.buf = b""
+    self.eof = False
+    self.digest = hashlib.sha256()
+
+  def readable(self) -> bool:
+    return True
+
+  def read(self, n: int = -1) -> bytes:  # type: ignore[override]
+    while not self.eof and (n < 0 or len(self.buf) < n):
+      data = self.q.get()
+      if data is None:
+        self.eof = True
+        break
+      self.buf += data
+    out, self.buf = (self.buf, b"") if n < 0 else (self.buf[:n], self.buf[n:])
+    return out
+
+  def readinto(self, b) -> int:  # type: ignore[override]
+    data = self.read(len(b))
+    b[:len(data)] = data
+    return len(data)
+
+
 class Workspace:
   """Harness-side mirror of the task tree; implements `stamp.tools.Workspace`."""
 
-  def __init__(self, session: Any, workdir: str, root: str = "/tmp/ws"):
+  def __init__(self, session: Any, workdir: str, root: str | None = None):
     self.session = session
     self.workdir = posixpath.normpath(workdir or "/")
-    self.root = os.path.abspath(root)
+    self.root = os.path.abspath(os.path.expanduser(root or default_root()))
     self.mirrored = False
 
   # --- mapping ----------------------------------------------------------------
@@ -76,7 +119,7 @@ class Workspace:
   # --- mirror -----------------------------------------------------------------
 
   async def mirror(self, max_mb: int) -> bool:
-    """Pulls the tree under `workdir` into `root`; False when too large or any part fails."""
+    """Pulls the tree under `workdir` into `root`; False when too large or the stream fails."""
     excludes = " ".join(
         [f"--exclude={n}" for n in (*recon.EXCLUDE_DIRS, *recon.DENY_NAMES)]
         + [f"--exclude={sq(g)}" for g in recon.DENY_GLOBS]
@@ -91,40 +134,65 @@ class Workspace:
       await self.session.log(f"mirror: {self.workdir} is {size_mb} MB > {max_mb} MB; not mirroring")
       return False
     code, out = await self._run(
-        f"rm -rf {PART_DIR} && mkdir -p {PART_DIR} && "
-        f"tar czf - -C {sq(self.workdir)} {excludes} . | base64 | tr -d '\\n' | "
-        f"split -b {CHUNK} - {PART_DIR}/part. && sha256sum {PART_DIR}/part.*",
-        600,
+        f"rm -rf {CHUNK_DIR} && mkdir -p {CHUNK_DIR} && "
+        f"tar cf - -C {sq(self.workdir)} {excludes} . | split -b {SPLIT_SIZE} - {CHUNK_DIR}/c. && "
+        f"cat {CHUNK_DIR}/c.* | sha256sum && ls -1 {CHUNK_DIR}",
+        900,
     )
-    parts = _SHA_LINE.findall(out)
-    if code != 0 or not parts:
+    digest = _SHA_ONLY.search(out)
+    names = sorted(f"{CHUNK_DIR}/{ln.strip()}" if "/" not in ln else ln.strip()
+                   for ln in out.splitlines() if ln.strip().startswith(("c.", f"{CHUNK_DIR}/c.")))
+    if code != 0 or not digest or not names:
       await self.session.log(f"mirror: tar/split failed (exit {code}): {out[:300]!r}")
+      await self._run(f"rm -rf {CHUNK_DIR}", 60)
       return False
-    buf = io.BytesIO()
-    try:
-      for digest, name in sorted(parts, key=lambda p: p[1]):
-        data = await self.session.read_file(name)
-        if hashlib.sha256(data).hexdigest() != digest:
-          await self.session.log(f"mirror: sha256 mismatch on {name}; not mirroring")
-          return False
-        buf.write(data)
-    except taskbridge.Cancelled:
-      raise
-    except Exception as exc:  # pylint: disable=broad-except
-      await self.session.log(f"mirror: reading parts failed: {type(exc).__name__}: {exc}")
-      return False
-    finally:
-      await self._run(f"rm -rf {PART_DIR}", 60)
-    try:
-      raw = base64.b64decode(buf.getvalue(), validate=False)
-      os.makedirs(self.root, exist_ok=True)
-      with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as tar:
-        tar.extractall(self.root, filter="data")
-    except (tarfile.TarError, ValueError, OSError) as exc:
-      await self.session.log(f"mirror: extract failed: {type(exc).__name__}: {exc}")
+    ok = await self._stream_extract(names, digest.group(1))
+    await self._run(f"rm -rf {CHUNK_DIR}", 60)
+    if not ok:
+      shutil.rmtree(self.root, ignore_errors=True)
       return False
     self.mirrored = True
-    await self.session.log(f"mirror: {size_mb} MB from {self.workdir} -> {self.root} ({len(parts)} parts)")
+    await self.session.log(f"mirror: {size_mb} MB from {self.workdir} -> {self.root} ({len(names)} chunks, sha256 ok)")
+    return True
+
+  async def _stream_extract(self, names: list[str], expected: str) -> bool:
+    """Feeds the chunks into a tar extractor thread; each chunk is deleted task-side once consumed."""
+    shutil.rmtree(self.root, ignore_errors=True)
+    os.makedirs(self.root, exist_ok=True)
+    stream = _ChunkStream()
+    errors: list[str] = []
+
+    def extract() -> None:
+      try:
+        with tarfile.open(fileobj=stream, mode="r|*") as tar:
+          tar.extractall(self.root, filter="data")
+      except (tarfile.TarError, ValueError, OSError) as exc:
+        errors.append(f"{type(exc).__name__}: {exc}")
+        while stream.q.get() is not None:  # drain so the producer never blocks
+          pass
+
+    worker = threading.Thread(target=extract, name="mirror-extract", daemon=True)
+    worker.start()
+    try:
+      for name in names:
+        data = await self.session.read_file(name)
+        stream.digest.update(data)
+        await asyncio.to_thread(stream.q.put, data)
+        await self._run(f"rm -f {sq(name)}", 60)
+    except taskbridge.Cancelled:
+      await asyncio.to_thread(stream.q.put, None)
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      errors.append(f"reading chunks: {type(exc).__name__}: {exc}")
+    await asyncio.to_thread(stream.q.put, None)
+    await asyncio.to_thread(worker.join)
+    got = stream.digest.hexdigest()
+    if errors:
+      await self.session.log(f"mirror: {errors[0][:300]}; not mirroring")
+      return False
+    if got != expected:
+      await self.session.log(f"mirror: stream sha256 mismatch ({got[:12]} != {expected[:12]}); not mirroring")
+      return False
     return True
 
   # --- push / pull ------------------------------------------------------------
@@ -177,8 +245,8 @@ class Workspace:
 
   async def _read_parts(self, full: str) -> bytes | None:
     code, out = await self._run(
-        f"rm -rf {PART_DIR} && mkdir -p {PART_DIR} && split -b {CHUNK} {sq(full)} {PART_DIR}/pull. && "
-        f"sha256sum {PART_DIR}/pull.*",
+        f"rm -rf {CHUNK_DIR} && mkdir -p {CHUNK_DIR} && split -b {CHUNK} {sq(full)} {CHUNK_DIR}/pull. && "
+        f"sha256sum {CHUNK_DIR}/pull.*",
         600,
     )
     parts = _SHA_LINE.findall(out)
@@ -191,8 +259,9 @@ class Workspace:
         if hashlib.sha256(data).hexdigest() != digest:
           return None
         buf.write(data)
+        await self._run(f"rm -f {sq(name)}", 60)
     finally:
-      await self._run(f"rm -rf {PART_DIR}", 60)
+      await self._run(f"rm -rf {CHUNK_DIR}", 60)
     return buf.getvalue()
 
   # --- helpers ----------------------------------------------------------------

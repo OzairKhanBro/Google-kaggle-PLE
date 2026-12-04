@@ -6,6 +6,11 @@ onto `time.monotonic()` deadlines. Every deadline is capped at
 is `cfg.finish_margin_sec` (300 s) clamped to `MAX_MARGIN_FRAC` of the total
 so short tasks keep most of their time, and never below `MIN_MARGIN_SEC`.
 `clock` defaults to `time.monotonic`; tests pass a controllable one.
+
+Fix-round guard (spec 3.1 rev 2026-12-03): a Fix+Verify round may start only
+while `left_sec() >= max(min_fix_share * total, measured_round_sec) +
+finish_margin_sec`, where the measurement is the previous round's cost
+(`record_round`) unless the caller passes one.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ class Budget:
     self.margin_sec = max(MIN_MARGIN_SEC, min(margin, MAX_MARGIN_FRAC * self.total))
     self.final_deadline = self.start + self.total - self.margin_sec
     self.end = self.start + self.total
+    self.last_round_sec: float | None = None  # cost of the last Fix+Verify round (`record_round`)
 
   def elapsed_sec(self) -> float:
     return self.clock() - self.start
@@ -53,7 +59,18 @@ class Budget:
     """`now + seconds`, never past `final_deadline`."""
     return min(self.clock() + seconds, self.final_deadline)
 
-  def can_start_fix_round(self) -> bool:
-    """True while at least `cfg.min_fix_share` of the total is still left."""
+  def record_round(self, sec: float) -> None:
+    """Stores the measured cost of the Fix+Verify round that just ended."""
+    self.last_round_sec = max(0.0, float(sec))
+
+  def can_start_fix_round(self, measured_round_sec: float | None = None) -> bool:
+    """True while `left >= max(min_fix_share * total, measured round) + finish margin`.
+
+    Args:
+      measured_round_sec: Cost of the previous Fix+Verify round; defaults to
+        the last `record_round` value (0 when no round has run yet).
+    """
     share = float(getattr(self.cfg, "min_fix_share", 0.15) or 0.15)
-    return self.left_sec() >= share * self.total and self.clock() < self.final_deadline
+    measured = self.last_round_sec if measured_round_sec is None else float(measured_round_sec)
+    need = max(share * self.total, measured or 0.0) + self.margin_sec
+    return self.left_sec() >= need and self.clock() < self.final_deadline

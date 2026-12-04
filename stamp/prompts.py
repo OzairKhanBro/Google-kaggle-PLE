@@ -40,21 +40,27 @@ A file that exists in the right format earns points; a perfect calculation that 
 7. Use only these tools; there are no provider-hosted tools. Explain briefly what you are doing before long tool calls.
 """
 
-PLANNER = """{briefing}
+PLANNER = """## Task instruction
+{instruction}
+
+{briefing}
 
 ## Playbooks available (call `playbook` with a name to read one)
 {playbooks}
 
 ## Your job now: plan, do not build
 You are the planner. Read the instruction and the source documents (read_file, view_image, mcp_find). Then:
-1. Call `ledger(action="add", ...)` once per requirement you find: `id` (R1, R2, ...), `text` (the requirement with its number and unit), `source` (file + page/clause), `hard` (true for pass/fail constraints), `check` ("python" when a script can verify it, else "manual"), and for python checks `check_code`: a short harness-side Python snippet that recomputes the check from the deliverable or inputs and prints `RESULT: met` or `RESULT: violated`. Status starts open.
+1. Record each requirement with `ledger(action="add", ...)` when the ledger tool is available. Use `id` (R1, R2, ...), `requirement` (with number and unit), `source` (object with file, page and clause), `hard` (true for pass/fail constraints) and `check` (object with mode "python" or "manual"). For a Python check, set `check.code` to a short harness-side snippet that recomputes the check from the deliverable or inputs and prints `RESULT: met` or `RESULT: violated`. Status starts open.
 2. Reply (no tool call) with `plan.md`: the engineering approach, the code clauses and quantities to compute, which playbook(s) apply, the exact deliverable paths and formats, the order of work, and the checks the verifier should run.
 
 Deliverables (exact paths):
 {deliverables}
 """
 
-BUILDER = """{briefing}
+BUILDER = """## Task instruction
+{instruction}
+
+{briefing}
 
 ## Plan (from the planning phase)
 {plan}
@@ -81,7 +87,10 @@ VERIFIER_SYSTEM = SYSTEM_BASE + """
 You are the independent verifier (the one who stamps the work). You did not build it and you must not trust its summary: check the raw sources and the delivered files yourself with read_file, view_image and hpython. Your tools are read-only.
 """
 
-VERIFIER = """{briefing}
+VERIFIER = """## Task instruction
+{instruction}
+
+{briefing}
 
 ## Constraint ledger as left by the builder
 {ledger}
@@ -115,5 +124,7 @@ FIX_ROUND = """[harness] An independent verification found these gaps (fix round
 Fix each gap in the deliverables themselves, update the matching ledger rows with status and evidence, re-open each file to confirm, then reply with a summary of what changed.
 """
 
-WRAP_UP = """[harness] Time is nearly up ({minutes} min left). Stop using tools. Reply with your final summary: each deliverable and its path, the key results with units, and anything unfinished.
+LEDGER_FLIPS = """[harness] Ledger checks were recomputed deterministically (hpython) after your last write; status changes:
+{flips}
+Fix each newly violated requirement in the deliverables, update its ledger row with evidence, then continue.
 """

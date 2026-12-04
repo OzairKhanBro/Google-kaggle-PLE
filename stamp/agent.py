@@ -28,6 +28,7 @@ from stamp.llm import Reply
 from stamp.tools import ToolResult
 
 WRAP_UP_SEC = 240
+MAX_BATCH_IMAGES = 4
 WRAP_UP_MESSAGE = (
     "[time is nearly up: about {secs} s left. Stop using tools. Give your final answer now: "
     "what was delivered, where, and anything unfinished.]"
@@ -44,46 +45,56 @@ class Agent:
   async def run(
       self,
       system: str,
-      user: str,
+      user: str | None,
       *,
       role: str,
       effort: str,
       deadline: float,
       stop_when: Callable[[Reply], bool] | None = None,
+      pause_when: Callable[[], bool] | None = None,
+      pause_at: float | None = None,
       phase: str = "",
   ) -> str:
     """Runs the loop until the model answers without tools, `stop_when` fires
     or the deadline forces a wrap-up. Returns the final assistant text."""
     history = self.history
     history.set_system(system)
-    if history.task is None:
+    self.paused = False
+    if user is not None and history.task is None:
       history.set_task(user)
-    else:
+    elif user is not None:
       history.append({"role": "user", "content": user})
     tools = self.toolbox.schemas(role)
     phase = phase or role
     last_text = ""
     wrapped = False
+    wrap_window = min(WRAP_UP_SEC, max(1, (deadline - time.monotonic()) / 4))
+    turn_deadline = min(deadline, pause_at) if pause_at is not None else deadline
     while True:
+      if pause_at is not None and (time.monotonic() >= pause_at or (pause_when and pause_when())):
+        self.paused = True
+        return last_text
       left = deadline - time.monotonic()
       if left <= 0:
         return last_text
-      wrap = left < WRAP_UP_SEC
+      wrap = left < wrap_window
       if wrap and not wrapped:
         history.append({"role": "user", "content": WRAP_UP_MESSAGE.format(secs=int(left))})
         wrapped = True
       await history.maybe_compact(self.llm)
-      reply = await self._chat(tools, effort, "none" if wrap else "auto", phase, deadline)
+      reply = await self._chat(tools, effort, "none" if wrap else "auto", phase, turn_deadline)
       if reply is None:
+        self.paused = pause_at is not None
         return last_text
       self.steps += 1
       history.append(reply.raw_message)
       last_text = reply.text or last_text
-      if wrap or not reply.tool_calls:
+      if wrap or not reply.tool_calls or (stop_when is not None and stop_when(reply)):
+        for call in reply.tool_calls:
+          history.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
+                          "content": "Phase completed without executing this call."})
         return reply.text or last_text
-      if stop_when is not None and stop_when(reply):
-        return reply.text
-      await self._execute(reply, deadline)
+      await self._execute(reply, deadline, min(turn_deadline, deadline - wrap_window))
 
   async def _chat(self, tools, effort, tool_choice, phase, deadline) -> Reply | None:
     kwargs = dict(effort=effort, max_output_tokens=int(self.cfg.max_output_tokens),
@@ -101,11 +112,15 @@ class Agent:
         return None
     return None
 
-  async def _execute(self, reply: Reply, deadline: float) -> None:
+  async def _execute(self, reply: Reply, deadline: float, tool_deadline: float) -> None:
     images: list[bytes] = []
     for call in reply.tool_calls:
       try:
-        result = await self.toolbox.call(call.name, call.arguments, deadline)
+        seconds = tool_deadline - time.monotonic()
+        if seconds <= 0:
+          result = ToolResult("Tool paused because the phase is ending.")
+        else:
+          result = await asyncio.wait_for(self.toolbox.call(call.name, call.arguments, tool_deadline), seconds)
       except (taskbridge.Cancelled, asyncio.CancelledError):
         raise  # a cancelled task ends the loop; it is never a tool error
       except Exception as exc:  # pylint: disable=broad-except
@@ -114,7 +129,7 @@ class Agent:
         result = ToolResult(str(result))
       text = f"{result.text}\n[time left: {_minutes(deadline)}m]"
       self.history.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": text})
-      images.extend(result.images or [])
+      images.extend((result.images or [])[:MAX_BATCH_IMAGES - len(images)])
     if images and getattr(self.cfg, "vision_ok", True):
       parts: list[dict[str, Any]] = [{"type": "text", "text": f"{len(images)} image(s) from the tool calls above:"}]
       for png in images:

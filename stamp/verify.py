@@ -377,7 +377,7 @@ async def verifier(agent: Any, briefing: Any, ledger: Any, deliverables: list[st
       prompts.VERIFIER_SYSTEM, workdir=getattr(session, "workdir", "/"),
       time_total_min=max(1, int((deadline - time.monotonic()) // 60)), deliverables=prompts.bullet(deliverables))
   user = prompts.render(prompts.VERIFIER, briefing=_md(briefing), ledger=open_hard_md(ledger),
-                        deliverables=listing) + VERDICT_INSTRUCTION
+                        deliverables=listing, instruction=getattr(session, "instruction", "")) + VERDICT_INSTRUCTION
   tools = _VerifierTools(agent.toolbox)
   original = agent.toolbox
   agent.toolbox = tools

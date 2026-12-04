@@ -154,6 +154,16 @@ def test_plant_kw_per_ton():
 
 
 # --- psychrometrics -----------------------------------------------------------------------------
+def test_coil_load_and_pump_affinity():
+    inlet = {"v_ft3_lb": 15, "h_btu_lb": 30, "Tdb_F": 75, "W": 0.01}
+    outlet = {"h_btu_lb": 22, "Tdb_F": 55, "W": 0.008}
+    loads = m.coil_load(1000, inlet, outlet)
+    assert loads["total_btu_h"] == pytest.approx(32000)
+    assert loads["sensible_btu_h"] == pytest.approx(19555.2)
+    assert loads["condensate_lb_h"] == pytest.approx(8)
+    assert m.pump_affinity(120, 80, 16, 1800, 900) == {"gpm": 60, "head_ft": 20, "bhp": 2}
+
+
 def test_psychro_state_75F_50RH():
     # ASHRAE chart, sea level: W = 0.0092-0.0093 lb/lb, h = 28.1 Btu/lb, Twb = 62.5 F, Tdp = 55.1 F
     s = m.psychro_state(75, RH=0.5)

@@ -104,8 +104,8 @@ async def test_full_pipeline_runs_all_phases(tmp_path):
   assert calls["recon"] == 1 and len(calls["verify"]) == 1 and state.verify_passed is True
   assert session.files["/app/output/memo.md"] == b"memo"
   assert (tmp_path / "out" / "plan.md").read_text().startswith("# Plan")
-  rows = json.loads((tmp_path / "out" / "ledger.json").read_text())["rows"]
-  assert rows[0]["id"] == "H1" and rows[0]["hard"] is True
+  rows = json.loads((tmp_path / "out" / "ledger.json").read_text())  # a list of Requirement dicts (B1b)
+  assert rows[0]["id"] == "H1" and rows[0]["hard"] is True and rows[0]["requirement"] == "q <= 3000 psf"
   # planner is read-only and high effort; builder is read-write and medium effort
   plan, build = phase_calls(llm, "plan"), phase_calls(llm, "build")
   assert plan and build
@@ -114,9 +114,11 @@ async def test_full_pipeline_runs_all_phases(tmp_path):
   assert plan[0]["effort"] == "high" and build[0]["effort"] == "medium"
   # builder sees the plan, the briefing and the exact deliverable paths
   builder_user = user_texts(build[0]["messages"])[0]
+  assert INSTRUCTION in builder_user
+  assert INSTRUCTION in user_texts(plan[0]["messages"])[0]
   assert "compute bearing" in builder_user and "/app/output/calc.xlsx" in builder_user
   assert "python 3.11.2" in builder_user
-  assert any("pkill -f /tmp/stamp" in c for c in session.execs)
+  assert any("pkill -f '^python" in c for c in session.execs)
   fm = session.final_message
   assert "/app/output/calc.xlsx" in fm and "/app/output/memo.md" in fm and "2850" in fm
   assert "met" in fm and "violated" in fm
@@ -366,8 +368,9 @@ async def test_recon_only_makes_no_model_calls(tmp_path):
   assert "python 3.11.2" in session.final_message
 
 
-async def test_fallbacks_without_recon_acceptance_or_verifier(tmp_path):
+async def test_fallbacks_without_recon_acceptance_or_verifier(tmp_path, monkeypatch):
   """Without A6/A7 modules the pipeline still runs: deliverables parsed from the instruction."""
+  monkeypatch.setattr(orchestrator, "_import", lambda module, name: None)  # stamp.verify exists now: hide it
   session, llm, clock, calls, kw = make(
       tmp_path,
       [{"text": "plan"},
@@ -380,3 +383,168 @@ async def test_fallbacks_without_recon_acceptance_or_verifier(tmp_path):
   assert state.deliverables == DELIVERABLES
   assert state.verify_passed is None  # unknown: no verifier available
   assert "finalize" in state.phases and session.final_message.strip()
+
+
+# --- [rev] explicit state graph, task kinds, measured fix-round guard ----------------------------
+
+
+def test_graph_edges_are_exported_with_labels_and_knobs():
+  edges = orchestrator.graph_edges()
+  assert edges and all(len(e) == 4 for e in edges)
+  nodes = set(orchestrator.GRAPH)
+  assert nodes == {"recon", "plan", "skeleton", "build", "recompute", "verify", "fix", "finalize"}
+  for src, dst, label, knob in edges:
+    assert src in nodes and (dst in nodes or dst == "done") and label
+  # every node is reachable from recon and finalize always ends in done
+  reach, todo = set(), ["recon"]
+  while todo:
+    n = todo.pop()
+    for e in orchestrator.GRAPH.get(n, []):
+      if e.dst not in reach:
+        reach.add(e.dst)
+        todo.append(e.dst)
+  assert reach == nodes - {"recon"} | {"done"}
+  assert [e.dst for e in orchestrator.GRAPH["finalize"]] == ["done"]
+  # the spec's loops are present and nothing else cycles: build -> recompute -> build, verify -> fix -> ... -> verify
+  assert ("recompute", "build") in {(s, d) for s, d, _, _ in edges}
+  assert ("verify", "fix") in {(s, d) for s, d, _, _ in edges}
+  knobs = {k for _, _, _, k in edges if k}
+  assert {"STAMP_PHASES=ledger", "STAMP_PHASES=verify", "STAMP_MAX_FIX_ROUNDS", "STAMP_MAX_DONE_REJECTIONS"} <= knobs
+
+
+async def test_graph_walk_with_edges_disabled(tmp_path):
+  """Edge knobs off: ledger off skips plan/skeleton/recompute, verify off skips verify/fix."""
+  cfg = Config(fake_llm=True, phases="recon")
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "done"}], cfg=cfg)
+  state = await orchestrator.run(session, **kw)
+  assert state.path == ["recon", "build", "finalize", "done"]
+  assert state.phases == ["recon", "build", "finalize"]
+  # ledger on, verify off: plan and the skeleton gate run, recompute follows the build, no verify
+  cfg = Config(fake_llm=True, phases="recon,ledger")
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}], cfg=cfg)
+  state = await orchestrator.run(session, **kw)
+  assert state.path == ["recon", "plan", "skeleton", "build", "recompute", "finalize", "done"]
+  assert state.phases == ["recon", "plan", "build", "finalize"] and calls["verify"] == []
+  # full: verify -> finalize once the verifier passes
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}])
+  state = await orchestrator.run(session, **kw)
+  assert state.path == ["recon", "plan", "skeleton", "build", "recompute", "verify", "finalize", "done"]
+
+
+async def test_recompute_after_write_feeds_flips_to_builder(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path,
+      [
+          {"text": "", "tool_calls": [{"name": "ledger", "arguments": {
+              "action": "add", "id": "H1", "text": "x <= 3", "hard": True, "check": "python",
+              "status": "met", "check_code": "print('RESULT: violated')"}}]},
+          {"text": "plan"},
+          {"text": "", "tool_calls": [{"name": "write_file", "arguments": {
+              "path": "/app/output/memo.md", "content": "v1"}}]},
+          {"text": "Memo written; done."},
+          {"text": "", "tool_calls": [{"name": "ledger", "arguments": {
+              "action": "update", "id": "H1", "check_code": "print('RESULT: met')"}}]},
+          {"text": "Fixed H1; done."},
+      ], cfg=Config(fake_llm=True, max_fix_rounds=1),
+  )
+  state = await orchestrator.run(session, **kw)
+  assert state.path == ["recon", "plan", "skeleton", "build", "recompute", "build", "recompute", "verify",
+                        "finalize", "done"]
+  build = phase_calls(llm, "build")
+  feedback = user_texts(build[-1]["messages"])[-1]
+  assert "H1" in feedback and "met -> violated" in feedback and "recomputed" in feedback.lower()
+  assert state.ledger.get("H1").status == "met"  # the second recompute ran the updated check
+  assert state.verify_passed is True and state.phases == ["recon", "plan", "build", "build", "verify", "finalize"]
+
+
+async def test_recompute_without_write_does_not_bounce_to_builder(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path,
+      [{"text": "", "tool_calls": [{"name": "ledger", "arguments": {
+          "action": "add", "id": "H1", "text": "x <= 3", "hard": True, "check": "python",
+          "status": "met", "check_code": "print('RESULT: violated')"}}]},
+       {"text": "plan"}, {"text": "done without writing"}],
+  )
+  state = await orchestrator.run(session, **kw)
+  assert state.path == ["recon", "plan", "skeleton", "build", "recompute", "verify", "finalize", "done"]
+  assert len(phase_calls(llm, "build")) == 1
+
+
+async def test_fix_round_guard_uses_measured_cost_in_orchestrator(tmp_path):
+  """Round cost 27%: with 19% left the floor (15% + margin) would allow a third round; the measured cost refuses it."""
+  cfg = Config(fake_llm=True, max_fix_rounds=5)
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "fix 1"}, {"text": "fix 2"}, {"text": "fix 3?"}],
+      verify=[["1. gap"]] * 5, cfg=cfg,
+  )
+  orig = kw["verifier"]
+
+  async def verifier(*a, **k):
+    clock["t"] += 0.27 * TOTAL  # each verify (and so each Fix+Verify round) costs 27%
+    return await orig(*a, **k)
+
+  kw["verifier"] = verifier
+  state = await orchestrator.run(session, **kw)
+  assert state.fix_rounds == 2 and len(calls["verify"]) == 3
+  assert any("no fix round possible" in c for c in state.caveats)
+
+
+async def test_geometry_kind_shortens_plan_and_extends_build(tmp_path):
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}])
+
+  async def recon(sess, task):
+    b = Briefing(["/app/output/model.ifc"])
+    b.kind = "geometry"
+    return b
+
+  kw["recon"] = recon
+  state = await orchestrator.run(session, **kw)
+  assert state.kind == "geometry"
+  assert state.shares["plan"] == 0.05 and state.shares["build_until"] == 0.65
+  # an explicit override wins
+  cfg = Config(fake_llm=True, share_plan=0.10)
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}], cfg=cfg)
+  kw["recon"] = recon
+  state = await orchestrator.run(session, **kw)
+  assert state.shares["plan"] == 0.10 and state.shares["build_until"] == 0.65
+  # blind keeps the config shares
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}])
+  state = await orchestrator.run(session, **kw)
+  assert state.kind == "blind" and state.shares == {"plan": 0.08, "skeleton_by": 0.20, "build_until": 0.60,
+                                                    "verify": 0.12}
+
+
+async def test_world_kind_uses_world_acceptance(tmp_path):
+  roots = ["/app/output/"]
+  session, llm, clock, calls, kw = make(
+      tmp_path,
+      [{"text": "plan"},
+       {"text": "", "tool_calls": [{"name": "write_file", "arguments": {
+           "path": "/app/output/site/index.html", "content": "<h1>hi</h1>"}}]},
+       {"text": "Rebuilt the site under /app/output/."}],
+  )
+
+  async def recon(sess, task):
+    b = Briefing(roots)
+    b.kind = "world"
+    return b
+
+  snaps, world_calls = [], []
+
+  async def snapshot(sess, r):
+    snaps.append(list(r))
+    return {"/app/output/old.html": (10, 1.0)}
+
+  async def world_acceptance(sess, briefing, before, toolbox=None, mcp_writes=0):
+    world_calls.append((before, getattr(briefing, "kind", None)))
+    ok = "/app/output/site/index.html" in sess.files
+    return SimpleNamespace(ok=ok, items=[(roots[0], "ok" if ok else "untouched", "1 changed file" if ok else "")])
+
+  kw.update(recon=recon, snapshot=snapshot, world_acceptance=world_acceptance)
+  state = await orchestrator.run(session, **kw)
+  assert state.kind == "world"
+  assert snaps == [roots]  # one snapshot of the deliverable roots at recon
+  assert world_calls and all(before == {"/app/output/old.html": (10, 1.0)} and k == "world" for before, k in world_calls)
+  assert calls["accept"] == []  # the file gate is never used for a world task
+  assert state.acceptance.ok is True and state.verify_passed is True
+  assert "/app/output/" in session.final_message and "1 changed file" in session.final_message

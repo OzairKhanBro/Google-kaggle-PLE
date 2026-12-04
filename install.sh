@@ -8,7 +8,10 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV="${STAMP_VENV:-/opt/harness/venv}"
 
 if [ ! -x "$VENV/bin/python" ]; then
-  uv venv --python 3.12 "$VENV"
+  uv venv --seed --python 3.12 "$VENV"
+fi
+if ! "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then
+  uv pip install --python "$VENV/bin/python" pip
 fi
 uv pip install --python "$VENV/bin/python" -r "$SRC/requirements.txt"
 
@@ -21,11 +24,11 @@ WHEEL_PKGS="numpy openpyxl ezdxf pypdf pdfplumber python-docx lxml pillow shapel
 mkdir -p "$WHEELS"
 for v in 3.10 3.11 3.12 3.13; do
   tag="cp${v/./}"
-  uv pip download --python-version "$v" --platform manylinux2014_x86_64 \
+  "$VENV/bin/python" -m pip --disable-pip-version-check download --python-version "$v" --platform manylinux2014_x86_64 \
     --only-binary=:all: --no-deps -d "$WHEELS/$tag" $WHEEL_PKGS \
     || echo "install.sh: wheel download for $tag incomplete (continuing)"
   # dependencies of the above that are compiled or pure, kept small
-  uv pip download --python-version "$v" --platform manylinux2014_x86_64 \
+  "$VENV/bin/python" -m pip --disable-pip-version-check download --python-version "$v" --platform manylinux2014_x86_64 \
     --only-binary=:all: --no-deps -d "$WHEELS/$tag" \
     et-xmlfile pdfminer.six pypdfium2 charset-normalizer cryptography cffi pycparser typing-extensions \
     || true

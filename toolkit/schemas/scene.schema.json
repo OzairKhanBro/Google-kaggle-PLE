@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "stamp/scene.schema.json",
+  "title": "STAMP scene spec",
+  "description": "Declarative building/MEP scene compiled to IFC4 by toolkit.engcalc.scene.compile_ifc. All lengths in the project unit, world coordinates (absolute, not relative to the storey).",
+  "type": "object",
+  "required": ["project", "units", "storeys", "elements"],
+  "additionalProperties": false,
+  "properties": {
+    "project": {"type": "string", "minLength": 1},
+    "units": {"type": "string", "enum": ["mm", "m"]},
+    "storeys": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["name", "elevation"], "additionalProperties": false,
+        "properties": {"name": {"type": "string"}, "elevation": {"type": "number"}}
+      }
+    },
+    "elements": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "type", "storey", "geometry"], "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "description": "Unique; becomes the IFC Tag of every segment created for this element."},
+          "type": {"type": "string", "enum": ["wall", "slab", "column", "beam", "duct", "pipe", "tray", "busway", "equipment", "proxy"]},
+          "storey": {"type": "string", "description": "Name of a declared storey."},
+          "name": {"type": "string", "description": "IFC Name (defaults to id)."},
+          "system": {"type": "string", "description": "IfcDistributionSystem name; members of one name are grouped. Not allowed on proxy/wall/slab/column/beam."},
+          "ifc_class": {"type": "string", "description": "equipment only: concrete IfcDistributionElement subtype, e.g. IfcUnitaryEquipment, IfcPump, IfcTank, IfcElectricDistributionBoard."},
+          "props": {"type": "object", "additionalProperties": {"type": "object"}, "description": "Extra property sets: {pset_name: {property: value}}."},
+          "satisfies": {"type": "array", "items": {"type": "string"}, "description": "Requirement ids written to Pset_STAMP_Requirements.Satisfies."},
+          "geometry": {
+            "oneOf": [
+              {
+                "type": "object", "required": ["kind", "box"], "additionalProperties": false,
+                "description": "column / equipment / proxy",
+                "properties": {
+                  "kind": {"const": "box"},
+                  "box": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number"}, "description": "[xmin, ymin, zmin, xmax, ymax, zmax]"}
+                }
+              },
+              {
+                "type": "object", "required": ["kind", "points"], "additionalProperties": false,
+                "description": "wall (2-D points, w=thickness, h=height, z=base) / beam, duct, tray, busway (3-D centreline, w x h) / pipe (3-D centreline, diameter)",
+                "properties": {
+                  "kind": {"const": "path"},
+                  "points": {"type": "array", "minItems": 2, "items": {"type": "array", "minItems": 2, "maxItems": 3, "items": {"type": "number"}}},
+                  "w": {"type": "number", "exclusiveMinimum": 0},
+                  "h": {"type": "number", "exclusiveMinimum": 0},
+                  "diameter": {"type": "number", "exclusiveMinimum": 0},
+                  "z": {"type": "number", "description": "Base elevation for walls; elevation for 2-D path points of beams/ducts."}
+                }
+              },
+              {
+                "type": "object", "required": ["kind", "points", "thickness"], "additionalProperties": false,
+                "description": "slab: plan polygon; z is the slab top (default storey elevation), extruded downwards",
+                "properties": {
+                  "kind": {"const": "polygon"},
+                  "points": {"type": "array", "minItems": 3, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
+                  "thickness": {"type": "number", "exclusiveMinimum": 0},
+                  "z": {"type": "number"}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "keepouts": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["box", "reason"], "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "storey": {"type": "string", "description": "Defaults to the highest storey at or below the box bottom."},
+          "box": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number"}},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

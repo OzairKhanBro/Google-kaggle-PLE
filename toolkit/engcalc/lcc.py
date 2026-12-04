@@ -11,7 +11,8 @@ import math
 from typing import Sequence
 
 __all__ = ["npv", "single_present_value", "uniform_present_value", "capital_recovery_factor", "annuity",
-           "present_value_of_annuity", "escalated_upv", "escalated_series_pw", "simple_payback_years", "table"]
+           "present_value_of_annuity", "escalated_upv", "escalated_series_pw", "simple_payback_years", "table",
+           "sensitivity"]
 
 
 def npv(rate: float, cashflows: Sequence[float]) -> float:
@@ -142,6 +143,24 @@ def table(alternatives: dict[str, dict], years: int = 25, rate: float = 0.03, es
     if path:
         _write_xlsx(path, alternatives, out)
     return out
+
+
+def sensitivity(alternatives: dict[str, dict], param: str, values: Sequence[float], *,
+                years: int = 25, rate: float = 0.03, escalation=0.0, base: str | None = None) -> dict:
+    """Compare present costs at each discount rate or annual-energy cost multiplier."""
+    if param not in ("rate", "energy_multiplier"):
+        raise ValueError("param must be rate or energy_multiplier")
+    rows = []
+    for value in values:
+        candidates = alternatives
+        if param == "energy_multiplier":
+            candidates = {name: {**alt, "annual_energy": alt.get("annual_energy", 0.0) * value}
+                          for name, alt in alternatives.items()}
+        result = table(candidates, years=years, rate=value if param == "rate" else rate,
+                       escalation=escalation, base=base)
+        rows.append({"value": value, "lcc": {name: row["lcc"] for name, row in result["alternatives"].items()},
+                     "lowest": result["lowest"]})
+    return {"param": param, "rows": rows}
 
 
 def _write_xlsx(path: str, alternatives: dict[str, dict], out: dict) -> None:

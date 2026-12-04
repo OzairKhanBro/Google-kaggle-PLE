@@ -141,6 +141,7 @@ async def test_verifier_parses_pass_and_gaps(tmp_path):
   deadline = time.monotonic() + 600
 
   agent, llm = _agent(tmp_path, [{"text": "PASS\n- H1 holds: 2850 psf"}])
+  agent.session.instruction = "Deliver the footing calculation."
   gaps = await verify.verifier(agent, briefing, ledger, deliverables, deadline, acceptance_report=report)
   assert gaps.passed is True and gaps.items == []
   call = llm.calls[-1]
@@ -150,6 +151,7 @@ async def test_verifier_parses_pass_and_gaps(tmp_path):
   assert msgs[1]["role"] == "user" and msgs[1]["content"] == agent.history.task, "fresh history"
   prompt = msgs[1]["content"]
   assert "footing design" in prompt and "q <= 3000 psf" in prompt
+  assert agent.session.instruction in prompt
   assert "/app/output/calc.xlsx" in prompt and "1 sheets" in prompt
 
   agent, _ = _agent(tmp_path, [{"text": "GAPS\n1. calc.xlsx!B7 wrong unit.\n   convert to kN.\n2. memo.md missing."}])
