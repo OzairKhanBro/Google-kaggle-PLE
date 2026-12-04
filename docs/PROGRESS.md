@@ -34,7 +34,7 @@ Status key: [ ] todo, [~] in progress, [x] done
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.
 - [x] C2 ablate/cost/inventory tools  - [x] C3 classifier + figures
-- [~] D1 inventory + shakedown. The first local LV trial failed before model execution because the Harbor egress sidecar was ARM64 and the task required AMD64. Rebuilt the sidecar for AMD64 and queued a retry with the fire memo and wind diaphragm cases at dataset revision `9ca4de831267`.  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [~] D5 case study has a source-grounded review checklist pending a scored trajectory.
+- [~] D1 inventory + shakedown. The ARM64 Harbor sidecar was rebuilt for AMD64. The following attempt reached Docker but produced no measurements because its run directory contained the colon from the Ollama tag. Added Docker-safe run names and launched the three-task retry at dataset revision `9ca4de831267`. See `runs/local/shakedown-docker-safe.log`.  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [~] D5 case study has a source-grounded review checklist pending a scored trajectory.
 - [~] E1 preliminary writeup at `writeup/draft.md`. Scores, two figures and the case study depend on dev runs.  - [ ] E2 GitHub repo + kit check ready + Kaggle writeup submitted (user clicks Submit)
 
 ## Notes for resumption
