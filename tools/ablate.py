@@ -120,7 +120,8 @@ def config_env(config: str) -> dict[str, str]:
 
 def run_name(config: str, model: str, stamp: str) -> str:
   """Returns `stamp-<config>-<model>-<timestamp>` (model without provider prefix)."""
-  return f"stamp-{config}-{model.rsplit('/', 1)[-1]}-{stamp}"
+  name = f"stamp-{config}-{model.rsplit('/', 1)[-1]}-{stamp}"
+  return re.sub(r"[^A-Za-z0-9._-]+", "-", name)
 
 
 def build_command(tasks: str, parallel: int, env_file: str, out: pathlib.Path, base_url: str = "") -> list[str]:
@@ -159,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
   out = (a.out if a.out.is_absolute() else pathlib.Path.cwd() / a.out).resolve() / run_name(a.config, a.model, stamp)
   if out.is_relative_to(ROOT):
     ap.error("--out must be outside the submission directory")
+  if ":" in str(out):
+    ap.error("--out cannot contain a colon because Harbor mounts it with Docker")
   upstream = ROOT / "upstream" / "ple"
   sub = ROOT / "submission.yaml"
 

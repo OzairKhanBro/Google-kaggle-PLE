@@ -4,6 +4,10 @@ import pytest
 
 from tools import ablate
 
+
+def test_ollama_model_tag_can_be_used_in_docker_mount_path():
+  assert ablate.run_name("full", "openai-compatible/gemma4:26b", "date") == "stamp-full-gemma4-26b-date"
+
 ORIG = '''name: stamp
 model_api: google-cloud/gemini-4-neon
 install: bash {src}/install.sh
