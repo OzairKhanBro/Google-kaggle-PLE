@@ -37,7 +37,7 @@ EXCLUDE_DIRS = ("tools", ".apps_data", "node_modules", "__pycache__", ".git")
 DENY_NAMES = ("tests", "reference", ".plebench")  # exact segment names (paths.DENY_EXACT)
 DENY_GLOBS = ("ground_truth*", "grader*")  # segment prefixes (paths.DENY_PREFIXES)
 ALWAYS_EXT = (".zip", ".xlsx", ".docx", ".md", ".py", ".ifc", ".csv", ".json", ".pdf", ".dxf")
-KEYWORDS = re.compile(r"\b(deliverable|save|write|written|create|submit|submission|output|produce|export)\b", re.I)
+KEYWORDS = re.compile(r"\b(deliverables?|save|write|written|create|submit|submission|outputs?|produce|export)\b", re.I)
 MAX_TREE = 20000
 MAX_MCP_TOOLS = 40
 MARKDOWN_CHARS = 3000
@@ -151,7 +151,7 @@ def _human(size: int) -> str:
 # --- deliverables -------------------------------------------------------------
 
 
-def deliverables(instruction: str, existing: Any = ()) -> list[str]:
+def deliverables(instruction: str, existing: Any = (), workdir: str = "") -> list[str]:
   """Deliverable paths named by `instruction`, verbatim, in order, deduplicated.
 
   Rules: every absolute path and every `output/...` path with an extension in
@@ -164,6 +164,8 @@ def deliverables(instruction: str, existing: Any = ()) -> list[str]:
   """
   found: list[str] = []
   existing = set(existing)
+  existing_names = {posixpath.basename(path) for path in existing
+                    if not workdir or posixpath.dirname(path) == workdir.rstrip("/")}
   for sentence in _SENTENCE.split(instruction or ""):
     keyed = bool(KEYWORDS.search(sentence))
     target = _UNDER_DIR.search(sentence)
@@ -180,14 +182,26 @@ def deliverables(instruction: str, existing: Any = ()) -> list[str]:
           seen_in_sentence.add(posixpath.basename(tok))
     if not keyed:
       continue
+    if target and re.fullmatch(r"(?:output|outputs|deliverables?|results?|out)/", target[1], re.I):
+      trailing = sentence[target.end():].lstrip("`'\"").strip()
+      if not _BARE_FILE.match(trailing) or sentence[target.end():].startswith(("`", "'", '"')):
+        found.append(target[1])
     for m in _BARE_FILE.finditer(sentence):
       name = m.group(0)
       if name in seen_in_sentence or any(f.endswith("/" + name) for f in found):
         continue
       tok = (target.group(1) + name) if target else name
+      if not target and name in existing_names and not re.search(r"\b(update|overwrite|in place)\b", sentence, re.I):
+        continue
       if not paths.deny(tok):
         found.append(tok)
-  return list(dict.fromkeys(found))
+  unique = {}
+  for path in found:
+    key = posixpath.normpath(posixpath.join(workdir, path)) if workdir else path
+    unique.setdefault(key, path)
+  return [path for key, path in unique.items()
+          if not path.endswith("/") or not any(other != key and other.startswith(key.rstrip("/") + "/")
+                                                for other in unique)]
 
 
 # --- task kind and discipline (plan A6 [rev]) ------------------------------------
@@ -411,7 +425,7 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
   tree = await probe_tree(session, workdir)
   total_mb = round(sum(s for _, s, _ in tree) / 2**20, 2)
   instruction = str(getattr(session, "instruction", "") or "")
-  wanted = deliverables(instruction, (p for p, _, _ in tree))
+  wanted = deliverables(instruction, (p for p, _, _ in tree), workdir)
   briefing = Briefing(python, packages, has_pip, tree, wanted, None, total_mb, True)
   briefing.kind = classify_kind(instruction, wanted, getattr(session, "mcp_servers", None))
   briefing.discipline_hint = discipline_hint(instruction)

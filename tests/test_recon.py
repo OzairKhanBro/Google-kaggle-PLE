@@ -43,6 +43,12 @@ def test_create_named_file_in_workdir():
   assert recon.deliverables("Create a file named `memo.txt` in the current working directory (`/app`).") == ["memo.txt"]
 
 
+def test_output_locations_exclude_named_input_and_dedupe_alias():
+  text = "Read task.md first and write to /app/output/result.zip. Save output/result.zip."
+  assert recon.deliverables(text, ["/app/task.md"], "/app") == ["/app/output/result.zip"]
+  assert recon.deliverables("Save the answer under `output/` in this workspace.") == ["output/"]
+
+
 def _session(tree: str = "", pip_json: str | None = None, python: str = "3.11.4") -> ExecSession:
   s = ExecSession(instruction=INSTRUCTION, workdir="/filesystem/x__blind")
   s.on("python3 -c", lambda c: python if "version_info" in c else "")
