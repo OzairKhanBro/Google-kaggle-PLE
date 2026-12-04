@@ -26,7 +26,7 @@ Status key: [ ] todo, [~] in progress, [x] done
 - [x] A6-rev streaming mirror at $HOME/ws + A6b document graph + doc_find
 - [x] Core code review (docs/reviews/2026-12-03-core-review.md)
 - [x] A9 address core review findings and Astra integration review. Short phases reserve a proportional wrap-up window and the subprocess tool enforces the remaining phase budget.
-- [~] A8 local Ollama kit check. Initial build, model and listen passed (290 s, 641 MiB). Smoke exposed missing original instructions in the model prompts. Fixed planner, builder and verifier prompts and added regression coverage. Retest running.
+- [x] A8 local Ollama kit check. The corrected entry passed build (278 s, 641 MiB), model, listen, smoke, MCP and cancel. The initial smoke failure exposed missing original instructions in the model prompts. The corrected prompt path has regression coverage. Official submission still requires exported artifacts and the official model check.
 - [x] B1 units/register/selfcheck  - [x] B2 docs_io  - [x] B3 cad  - [x] B4 structural  - [x] B5 geotech  - [x] B6 electrical  - [x] B7 mechanical+lcc  - [x] B8 playbooks
 - [x] B3b scene compiler/cad_graph/cad_render/dxf_ops  - [x] B6b electrical depth  - [x] B7a/B7b mechanical depth + energy.py  - [x] B8-rev taxonomy index + B9 clause index
 - [x] C2-rev configs docgraph.env, full-1-fix-round.env  - [x] C3-rev fig1 generated from orchestrator.GRAPH
@@ -34,7 +34,7 @@ Status key: [ ] todo, [~] in progress, [x] done
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.
 - [x] C2 ablate/cost/inventory tools  - [x] C3 classifier + figures
-- [~] D1 inventory + shakedown. First LV cable-sizing run is downloading the official task at dataset revision `9ca4de831267` for Ollama and a local judge.  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [ ] D5 case study
+- [~] D1 inventory + shakedown. Harbor started the first LV cable-sizing trial at dataset revision `9ca4de831267` under `~/.cache/plebench/stamp-experiments/` with local Gemma for the harness and judge.  - [ ] D2 ablations subset  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [ ] D5 case study
 - [~] E1 preliminary writeup at `writeup/draft.md`. Scores, two figures and the case study depend on dev runs.  - [ ] E2 GitHub repo + kit check ready + Kaggle writeup submitted (user clicks Submit)
 
 ## Notes for resumption

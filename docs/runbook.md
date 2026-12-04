@@ -11,7 +11,7 @@ KIT_LOCAL_MODEL=gemma4:26b bash tools/kit.sh
 
 Start OrbStack and Ollama first. The local check uses the installed `gemma4:26b` model and a temporary copy of the entry. The submission manifest in the repository selects `google-cloud/gemini-4-neon`. See `docs/PROGRESS.md` for the latest kit stage results.
 
-The first rebuilt bundle with the repaired wheel download step took 290 seconds and measured 641 MiB compressed. The build log records 209 MiB of task-container wheels across CPython 3.10–3.13. The kit limit is 30 minutes and 2 GiB.
+The corrected local check passed build, model, listen, smoke, MCP, and cancellation. The bundle took 278 seconds to build and measured 641 MiB compressed. The build log records 209 MiB of task-container wheels across CPython 3.10–3.13. The kit limit is 30 minutes and 2 GiB.
 
 ## Dev tasks
 
