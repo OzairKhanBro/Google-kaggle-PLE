@@ -10,3 +10,4 @@ toolkit/wheels/
 toolkit/bin/
 runs/
 # artifacts/ is committed on purpose (final submission); do not ignore it.
+.pytest_cache/
