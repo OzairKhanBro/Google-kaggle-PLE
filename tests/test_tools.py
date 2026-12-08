@@ -90,6 +90,17 @@ async def test_python_prepends_site_dir(tmp_path):
   await tb.call("python", {"code": "print(1)"}, deadline())
   assert "PYTHONPATH=/tmp/stamp/site" in session.execs[0]
   assert session.execs[0].startswith("cd '/app' || exit 1;")
+  assert "PATH=/tmp/stamp/site/bin:" in session.execs[0] and "FORMA_BIN=/tmp/stamp/site/bin/forma" in session.execs[0]
+
+
+async def test_bash_puts_site_bin_on_path(tmp_path):
+  tb, session, cfg = make(tmp_path)
+  await tb.call("bash", {"command": "forma --version"}, deadline())
+  assert "PATH=" not in session.execs[0]  # no site, no env prefix
+  cfg.site_dir = "/tmp/stamp/site"
+  await tb.call("bash", {"command": "forma --version"}, deadline())
+  assert "PATH=/tmp/stamp/site/bin:" in session.execs[1] and "FORMA_BIN=/tmp/stamp/site/bin/forma" in session.execs[1]
+  assert session.execs[1].endswith("forma --version")
 
 
 async def test_hpython_runs_harness_side(tmp_path):

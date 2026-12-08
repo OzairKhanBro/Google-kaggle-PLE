@@ -35,6 +35,35 @@ for v in 3.10 3.11 3.12 3.13; do
 done
 du -sh "$WHEELS" 2>/dev/null || true
 
+# Forma geometry kernel (plan B3c): static musl CLI, GPL-3.0, called only as a
+# separate process. Never committed (toolkit/bin/ is gitignored); downloaded here
+# per arch, sha256-pinned, and shipped to the task container as bin/forma by
+# stamp/inject.py. Best effort: a failure warns and the install continues.
+FORMA_VERSION="v0.4.6"
+FORMA_URL="https://github.com/wrong-nebula/forma/releases/download/$FORMA_VERSION"
+download() {  # curl when present, else the venv's Python (bookworm base may lack curl)
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 -o "$2" "$1"
+  else
+    "$VENV/bin/python" -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$1" "$2"
+  fi
+}
+fetch_forma() {
+  local arch="$1" sha="$2" dest="$SRC/toolkit/bin/$1" tmp
+  tmp="$(mktemp -d)"
+  if download "$FORMA_URL/forma-linux-$arch-musl.tar.gz" "$tmp/forma.tgz" \
+    && echo "$sha  $tmp/forma.tgz" | sha256sum -c --status - \
+    && tar xzf "$tmp/forma.tgz" -C "$tmp" forma; then
+    mkdir -p "$dest" && install -m 0755 "$tmp/forma" "$dest/forma"
+    echo "install.sh: forma $FORMA_VERSION ($arch) -> $dest/forma"
+  else
+    echo "install.sh: WARNING forma $FORMA_VERSION ($arch) download or sha256 check failed (continuing without it)"
+  fi
+  rm -rf "$tmp"
+}
+fetch_forma x86_64 28716daf052b2cbb61773b75af420fb7f5ccf04e3617fb230baa583d2966fcd4 || true
+fetch_forma aarch64 834b47f404d839d8c5e87c5c0948fba8868d5cf6e2d9c7588976b7ae2a8a8e51 || true
+
 # Byte-compile so the read-only runtime root never needs to write .pyc files.
 "$VENV/bin/python" -m compileall -q -j 0 "$SRC/stamp" "$SRC/serve.py" "$SRC/harness.py"
 "$VENV/bin/python" -m compileall -q -j 0 "$VENV/lib" >/dev/null || true

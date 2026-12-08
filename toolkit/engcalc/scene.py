@@ -24,21 +24,37 @@ Geometry by element type (all numbers in the project unit, world coordinates):
 * ``pipe``   path of ``[x,y,z]`` with ``diameter``
 * ``equipment``/``proxy`` box; ``equipment`` defaults to ``IfcDistributionElement`` (system-assignable),
   ``ifc_class`` may name any concrete IfcDistributionElement subtype (e.g. ``IfcUnitaryEquipment``).
+* ``equipment``/``proxy`` may instead take a Forma body
+  ``{"kind":"forma","script":"<Forma-Pipe>","part":name,"at"?:[x,y,z]}``: the compiler evaluates the
+  script with the Forma kernel (``--strict``; failures are spec errors), reads the part's ``.obj``
+  export, scales it from the script unit to the project unit and writes it as an
+  ``IfcTriangulatedFaceSet`` body placed at ``at`` (default origin, i.e. the script is in world
+  coordinates). The resolved mesh is embedded in ``to_solution_py`` output, so the grader needs no Forma.
 
 Keep-outs become ``IfcBuildingElementProxy`` boxes tagged with ``Pset_STAMP_KeepOut`` so the clash
 check reports anything entering them. Polylines produce one IFC segment per straight run, all with
 ``Tag`` = spec id; pairs within one spec id are never reported as clashes.
 
+Forma bridge (plan B3c): :func:`to_forma` compiles a spec to a Forma-Pipe script (one named part per
+spec id, keep-outs as ``_keepout_*`` helpers) and :func:`forma_check` evaluates it strict, renders
+``quad.png``, exports ``scene.glb`` and runs ``clearance(a, b)`` for every element / keep-out pair whose
+AABBs are within ``tol``: an independent cross-check of the ``cad_clash`` result.
+
 Reference: buildingSMART IFC4 Add2 TC1 (spatial containment, IfcDistributionSystem via
-IfcRelAssignsToGroup, property sets via IfcRelDefinesByProperties).
+IfcRelAssignsToGroup, property sets via IfcRelDefinesByProperties; IfcTriangulatedFaceSet, 8.8.3.43).
 """
 
 from __future__ import annotations
 
+import copy
 import inspect
 import json
 import math
+import os
+import re
+import shutil
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,7 +65,7 @@ import ifcopenshell
 import ifcopenshell.api
 import ifcopenshell.validate
 
-from toolkit.engcalc import cad_ifc
+from toolkit.engcalc import cad_ifc, forma
 from toolkit.engcalc.cad_clash import clash as _clash
 from toolkit.engcalc.cad_ifc import IfcBuilder
 
@@ -59,6 +75,7 @@ _GEOMETRY_KIND = {
     "tray": "path", "busway": "path", "equipment": "box", "proxy": "box",
 }
 _SYSTEM_TYPES = ("duct", "pipe", "tray", "busway", "equipment")
+_FORMA_TYPES = ("equipment", "proxy")  # element types that may carry a {"kind": "forma"} body
 REQ_PSET = "Pset_STAMP_Requirements"
 KEEPOUT_PSET = "Pset_STAMP_KeepOut"
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "scene.schema.json"
@@ -89,12 +106,29 @@ def _element_name(el: dict, i: int, n: int) -> str:
     return base if n == 1 else f"{base}-{i + 1}"
 
 
+def _mesh_rep(b: IfcBuilder, mesh: dict) -> Any:
+    """Body representation from a triangle mesh (raw project units, 0-based indices)."""
+    f = b.file
+    pts = f.create_entity("IfcCartesianPointList3D", CoordList=[tuple(float(c) for c in v) for v in mesh["verts"]])
+    fs = f.create_entity("IfcTriangulatedFaceSet", Coordinates=pts, Closed=True,
+                         CoordIndex=[tuple(int(i) + 1 for i in t) for t in mesh["faces"]])
+    return f.create_entity("IfcShapeRepresentation", ContextOfItems=b.body, RepresentationIdentifier="Body",
+                           RepresentationType="Tessellation", Items=[fs])
+
+
 def _add_element(b: IfcBuilder, el: dict, storey: Any) -> list[Any]:
     """Create the IFC element(s) for one spec element; returns the created entities."""
     t, g = el["type"], el["geometry"]
     name = el.get("name") or el["id"]
     out: list[Any] = []
-    if t == "wall":
+    if g.get("kind") == "forma":
+        if "mesh" not in g:
+            raise ValueError(f"element {el['id']!r}: Forma body not resolved (compile_ifc / to_solution_py resolve it)")
+        m = np.eye(4)
+        m[:3, 3] = np.array([float(v) for v in g.get("at") or (0, 0, 0)]) * b._k
+        cls = "IfcBuildingElementProxy" if t == "proxy" else el.get("ifc_class", "IfcDistributionElement")
+        out.append(b._place(cls, name, storey, _mesh_rep(b, g["mesh"]), m))
+    elif t == "wall":
         pts = [(float(x), float(y)) for x, y, *_ in g["points"]]
         n = len(pts) - 1
         for i in range(n):
@@ -211,9 +245,23 @@ def _check_positive(g: dict, keys: tuple[str, ...], where: str, errs: list[str])
             errs.append(f"{where}: geometry needs positive number {k!r}")
 
 
+def _check_forma(g: dict, where: str, errs: list[str]) -> None:
+    has_script = isinstance(g.get("script"), str) and g["script"].strip() and isinstance(g.get("part"), str) and g["part"]
+    mesh = g.get("mesh")
+    has_mesh = isinstance(mesh, dict) and isinstance(mesh.get("verts"), list) and isinstance(mesh.get("faces"), list)
+    if not has_script and not has_mesh:
+        errs.append(f"{where}: geometry kind 'forma' needs 'script' (Forma-Pipe text) and 'part' (the part to use)")
+    at = g.get("at")
+    if at is not None and (not isinstance(at, list) or len(at) != 3 or not all(_is_num(v) for v in at)):
+        errs.append(f"{where}: forma 'at' must be [x, y, z]")
+
+
 def _check_geometry(el: dict, where: str, errs: list[str]) -> None:
     g, t = el.get("geometry"), el["type"]
     want = _GEOMETRY_KIND[t]
+    if isinstance(g, dict) and g.get("kind") == "forma" and t in _FORMA_TYPES:
+        _check_forma(g, where, errs)
+        return
     if not isinstance(g, dict) or g.get("kind") != want:
         errs.append(f"{where}: element type {t!r} needs geometry kind {want!r}, got {g.get('kind') if isinstance(g, dict) else g!r}")
         return
@@ -373,6 +421,7 @@ def compile_ifc(
     errs = validate_spec(spec)
     if errs:
         raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
+    spec = resolve_forma(spec)
     b, guids = build_model(spec)
     out_ifc = Path(out_ifc)
     b.save(out_ifc)
@@ -412,6 +461,7 @@ def to_solution_py(spec: dict, out_name: str = "model.ifc") -> str:
     errs = validate_spec(spec)
     if errs:
         raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
+    spec = resolve_forma(spec)
     me = inspect.getsource(sys.modules[__name__])
     core = me.split("# --- BEGIN STANDALONE CORE")[1].split("# --- END STANDALONE CORE")[0]
     core = core.split("\n", 1)[1]  # drop the remainder of the marker line
@@ -444,3 +494,265 @@ def to_solution_py(spec: dict, out_name: str = "model.ifc") -> str:
         f"    main(sys.argv[1] if len(sys.argv) > 1 else {out_name!r})\n"
     )
     return head + "# ---- IfcBuilder (inlined) ----\n" + builder_src + "\n\n# ---- scene compiler core (inlined) ----\n" + core + tail
+
+
+# -- Forma bridge (plan B3c) -------------------------------------------------------
+_UNITS_CALL = re.compile(r"""^\s*units\(\s*["'](\w+)["']\s*\)\s*(#.*)?$""", re.M)
+_RESERVED = frozenset("def for in range units del pi sqrt sin cos tan asin acos atan atan2 abs true false "
+                      "box cyl cone sphere torus pipe gear extrude2d revolve loft thread tube load".split())
+JOIN_OVERLAP_MM = 0.02  # overlap at the joints of one element's runs (SKILL.md: never kiss at a plane)
+
+
+def _tmpdir(prefix: str) -> str:
+    # realpath: on macOS /var -> /private/var, which wrapper binaries (docker shim) mount
+    return os.path.realpath(tempfile.mkdtemp(prefix=prefix))
+
+
+def forma_mesh(geom: dict, units: str = "mm", *, timeout: float = 60) -> dict:
+    """Evaluate one ``{"kind": "forma"}`` body and return ``{"verts", "faces"}`` in ``units``.
+
+    Raises :class:`SceneSpecError` when the script fails ``--strict`` or lacks the part,
+    and :class:`forma.FormaUnavailable` when no binary is found.
+    """
+    if "script" not in geom and "mesh" in geom:
+        return geom["mesh"]
+    part = str(geom["part"])
+    work = _tmpdir("forma-body-")
+    try:
+        obj = Path(work) / "body.obj"
+        rep = forma.run(geom["script"], out=[obj], unit=units, strict=True, scene=True, timeout=timeout, cwd=work)
+        if not rep.ok:
+            raise SceneSpecError("forma --strict failed: " + "; ".join(rep.errors or [rep.raw.strip()[:500]]))
+        if part not in rep.parts:
+            raise SceneSpecError(f"forma part {part!r} not found; script parts: {sorted(rep.parts)} (prefix helpers with _)")
+        objs = forma.read_obj(obj)
+        if part not in objs:
+            raise SceneSpecError(f"forma part {part!r} missing from the .obj export")
+        k = forma.UNIT_TO_M[rep.unit] / forma.UNIT_TO_M[units]
+        v, f = objs[part]
+        return {"verts": [[round(c * k, 6) for c in p] for p in v], "faces": [list(t) for t in f]}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def resolve_forma(spec: dict) -> dict:
+    """Copy of ``spec`` with every Forma body evaluated into ``geometry["mesh"]`` (unchanged if none)."""
+    if not any(el.get("geometry", {}).get("kind") == "forma" for el in spec.get("elements", [])):
+        return spec
+    out = copy.deepcopy(spec)
+    errs = []
+    for el in out["elements"]:
+        g = el["geometry"]
+        if g.get("kind") != "forma":
+            continue
+        try:
+            g["mesh"] = forma_mesh(g, out.get("units", "mm"))
+        except (SceneSpecError, forma.FormaUnavailable) as exc:
+            errs.append(f"element {el['id']!r}: {exc}")
+    if errs:
+        raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
+    return out
+
+
+def forma_names(spec: dict) -> dict[str, str]:
+    """Spec element / keep-out id -> Forma identifier (sanitised; keep-outs are ``_keepout_*`` helpers)."""
+    names: dict[str, str] = {}
+    used: set[str] = set()
+    for el in spec.get("elements", []):
+        n = re.sub(r"\W", "_", str(el["id"]))
+        if not re.match(r"[A-Za-z]", n):
+            n = "e_" + n
+        if n in _RESERVED:
+            n += "_"
+        base, i = n, 2
+        while n in used:
+            n, i = f"{base}_{i}", i + 1
+        used.add(n)
+        names[el["id"]] = n
+    for i, ko in enumerate(spec.get("keepouts") or []):
+        kid = ko.get("id") or f"KEEPOUT-{i + 1}"
+        n = "_keepout_" + re.sub(r"\W", "_", kid)
+        base, j = n, 2
+        while n in used:
+            n, j = f"{base}_{j}", j + 1
+        used.add(n)
+        names[kid] = n
+    return names
+
+
+def _f(x: float) -> str:
+    s = f"{float(x):.6f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def _v(p: Any) -> str:
+    return "(" + ", ".join(_f(c) for c in p) + ")"
+
+
+def _run_solid(a: np.ndarray, b: np.ndarray, e0: float, e1: float, w: float, h: float, round_: bool) -> str | None:
+    """One straight run a->b extended by e0/e1; rectangular w (horizontal) x h (vertical) or round (w = diameter).
+
+    Matches ``IfcBuilder._run_elements``: for a vertical run the profile X (w) is world X.
+    """
+    d = b - a
+    length = float(np.linalg.norm(d))
+    if length < 1e-9:
+        return None
+    u = d / length
+    a, b = a - u * e0, b + u * e1
+    mid, L = (a + b) / 2.0, length + e0 + e1
+    axis = next((k for k in range(3) if abs(abs(u[k]) - 1.0) < 1e-9), None)
+    if round_:
+        if axis is None:
+            return f"tube([{_v(a)}, {_v(b)}], r={_f(w / 2)})"
+        return f"cyl({_f(w / 2)}, {_f(L)}, axis={'xyz'[axis]}, at={_v(mid)})"
+    if axis == 0:
+        return f"box({_f(L)}, {_f(w)}, {_f(h)}, at={_v(mid)})"
+    if axis == 1:
+        return f"box({_f(w)}, {_f(L)}, {_f(h)}, at={_v(mid)})"
+    if axis == 2:
+        return f"box({_f(w)}, {_f(h)}, {_f(L)}, at={_v(mid)})"
+    yaw = math.degrees(math.atan2(u[1], u[0]))
+    pitch = math.degrees(math.asin(max(-1.0, min(1.0, u[2]))))
+    return f"box({_f(L)}, {_f(w)}, {_f(h)}) | rot(0, {_f(-pitch)}, {_f(yaw)}) | move{_v(mid)}"
+
+
+def _runs(pts: list[tuple[float, float, float]], w: float, h: float, round_: bool, ov: float) -> list[str]:
+    arr = [np.asarray(p, float) for p in pts]
+    n = len(arr) - 1
+    out = []
+    for i in range(n):
+        s = _run_solid(arr[i], arr[i + 1], ov if i > 0 else 0.0, ov if i < n - 1 else 0.0, w, h, round_)
+        if s:
+            out.append(s)
+    return out
+
+
+def _storey_elev(spec: dict, name: str) -> float:
+    return next(float(s["elevation"]) for s in spec["storeys"] if s["name"] == name)
+
+
+def _element_forma(spec: dict, el: dict, name: str, ov: float) -> list[str]:
+    t, g = el["type"], el["geometry"]
+    kind = g.get("kind")
+    if kind == "box":
+        x0, y0, z0, x1, y1, z1 = (float(v) for v in g["box"])
+        return [f"{name} = box({_f(x1 - x0)}, {_f(y1 - y0)}, {_f(z1 - z0)}, at={_v(((x0 + x1) / 2, (y0 + y1) / 2, 0))}, z0={_f(z0)})"]
+    if kind == "polygon":
+        top = float(g["z"]) if g.get("z") is not None else _storey_elev(spec, el["storey"])
+        pts = ", ".join(_v((p[0], p[1])) for p in g["points"])
+        return [f"{name} = extrude2d([{pts}], {_f(top - float(g['thickness']))}, {_f(top)})"]
+    if kind == "forma":
+        src = g["script"]
+        m = _UNITS_CALL.search(src)
+        k = forma.UNIT_TO_M[m.group(1)] / forma.UNIT_TO_M[spec.get("units", "mm")] if m else 1.0
+        body = _UNITS_CALL.sub("", src).strip("\n")
+        part, at = str(g["part"]), g.get("at")
+        lines = [f"# --- forma body of {el['id']} ---", body]
+        expr = part + (f" | scale({_f(k)}, {_f(k)}, {_f(k)})" if abs(k - 1.0) > 1e-12 else "") + (f" | move({', '.join(_f(c) for c in at)})" if at else "")
+        if expr != name:
+            lines.append(f"{name} = {expr}")
+        if part != name:
+            lines.append(f'del("{part}")')
+        return lines
+    if t == "wall":
+        z0 = float(g["z"]) if g.get("z") is not None else _storey_elev(spec, el["storey"])
+        zc = z0 + float(g["h"]) / 2.0
+        pts = [(float(p[0]), float(p[1]), zc) for p in g["points"]]
+        solids = _runs(pts, float(g["w"]), float(g["h"]), False, ov)
+    elif t == "pipe":
+        solids = _runs(_xyz_points(g), float(g["diameter"]), 0.0, True, ov)
+    else:
+        solids = _runs(_xyz_points(g), float(g["w"]), float(g["h"]), False, ov)
+    if len(solids) == 1:
+        return [f"{name} = {solids[0]}"]
+    lines = [f"_{name}_{i + 1} = {s}" for i, s in enumerate(solids)]
+    lines.append(f"{name} = _{name}_1" + "".join(f" | add(_{name}_{i + 1})" for i in range(1, len(solids))))
+    return lines
+
+
+def to_forma(spec: dict) -> str:
+    """Compile a scene spec to a Forma-Pipe script (one named part per spec element).
+
+    Boxes -> ``box(..., at=, z0=)``; slabs -> ``extrude2d``; each straight run of a path
+    -> a box (rectangular section) or ``cyl`` (pipe; ``tube`` when not axis-aligned), the
+    runs of one id joined with ``add`` and overlapped by :data:`JOIN_OVERLAP_MM` at the
+    joints; Forma bodies are embedded (their ``units()`` line dropped, rescaled if needed);
+    keep-outs -> ``_keepout_*`` helpers (queryable, excluded from exports).
+    Raises :class:`SceneSpecError` when the spec is invalid.
+    """
+    errs = validate_spec(spec)
+    if errs:
+        raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
+    units = spec.get("units", "mm")
+    ov = JOIN_OVERLAP_MM * 0.001 / forma.UNIT_TO_M[units]
+    names = forma_names(spec)
+    lines = [f"# scene {spec['project']!r} compiled by toolkit.engcalc.scene.to_forma", f'units("{units}")']
+    for el in spec["elements"]:
+        lines += _element_forma(spec, el, names[el["id"]], ov)
+    for i, ko in enumerate(spec.get("keepouts") or []):
+        kid = ko.get("id") or f"KEEPOUT-{i + 1}"
+        x0, y0, z0, x1, y1, z1 = (float(v) for v in ko["box"])
+        lines.append(f"{names[kid]} = box({_f(x1 - x0)}, {_f(y1 - y0)}, {_f(z1 - z0)}, at={_v(((x0 + x1) / 2, (y0 + y1) / 2, 0))}, z0={_f(z0)})")
+    return "\n".join(lines) + "\n"
+
+
+def _spec_aabb(spec: dict, el: dict) -> tuple[np.ndarray, np.ndarray] | None:
+    """Conservative AABB of one spec element (``None`` for Forma bodies without a resolved mesh)."""
+    g, t = el["geometry"], el["type"]
+    kind = g.get("kind")
+    if kind == "box":
+        b = np.asarray(g["box"], float)
+        return b[:3], b[3:]
+    if kind == "forma":
+        if "mesh" not in g:
+            return None
+        v = np.asarray(g["mesh"]["verts"], float) + np.asarray(g.get("at") or (0, 0, 0), float)
+        return v.min(axis=0), v.max(axis=0)
+    if kind == "polygon":
+        p = np.asarray([q[:2] for q in g["points"]], float)
+        top = float(g["z"]) if g.get("z") is not None else _storey_elev(spec, el["storey"])
+        return np.r_[p.min(axis=0), top - float(g["thickness"])], np.r_[p.max(axis=0), top]
+    if t == "wall":
+        p = np.asarray([q[:2] for q in g["points"]], float)
+        z0 = float(g["z"]) if g.get("z") is not None else _storey_elev(spec, el["storey"])
+        r = float(g["w"]) / 2.0
+        return np.r_[p.min(axis=0) - r, z0], np.r_[p.max(axis=0) + r, z0 + float(g["h"])]
+    p = np.asarray(_xyz_points(g), float)
+    r = float(g["diameter"]) / 2.0 if t == "pipe" else max(float(g["w"]), float(g["h"])) / 2.0
+    return p.min(axis=0) - r, p.max(axis=0) + r
+
+
+def forma_check(spec: dict, out_dir: str | Path, *, tol: float = 0.0, render: bool = True, timeout: float = 120) -> forma.FormaReport:
+    """Evaluate ``to_forma(spec)`` strict, render ``quad.png``, export ``scene.glb``, and query clearances.
+
+    A ``clearance(a, b)`` query is added for every element/element and element/keep-out
+    pair whose AABBs are within ``tol`` (project units); Forma bodies are paired with
+    everything. Writes ``scene.forma`` (the script) to ``out_dir``. The report's
+    ``clearances`` use spec ids (``status`` CLEAR / CONTACT / INTERSECTING); compare
+    with :func:`compile_ifc`'s ``clashes`` (``cad_clash``).
+    """
+    out = Path(os.path.realpath(out_dir))
+    out.mkdir(parents=True, exist_ok=True)
+    names = forma_names(spec)
+    script = to_forma(spec)
+    boxes: list[tuple[str, Any, bool]] = [(el["id"], _spec_aabb(spec, el), False) for el in spec["elements"]]
+    for i, ko in enumerate(spec.get("keepouts") or []):
+        b = np.asarray(ko["box"], float)
+        boxes.append((ko.get("id") or f"KEEPOUT-{i + 1}", (b[:3], b[3:]), True))
+    queries = []
+    for i, (ia, ba, ka) in enumerate(boxes):
+        for ib, bb, kb in boxes[i + 1:]:
+            if ka and kb:
+                continue
+            if ba is not None and bb is not None:
+                gap = np.maximum(bb[0] - ba[1], ba[0] - bb[1]).max()
+                if gap > tol:
+                    continue
+            queries.append(f"clearance({names[ia]}, {names[ib]})")
+    script += "\n".join(queries) + ("\n" if queries else "")
+    (out / "scene.forma").write_text(script, encoding="utf-8")
+    rep = forma.run(script, out=[out / "scene.glb"], render=(out / "quad.png") if render else None,
+                    unit=spec.get("units", "mm"), timeout=timeout, cwd=out)
+    rep.names = {v: k for k, v in names.items()}
+    return rep

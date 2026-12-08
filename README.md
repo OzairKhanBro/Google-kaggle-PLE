@@ -50,3 +50,8 @@ See the [local runbook](docs/runbook.md) for the Ollama kit check, dev-set evalu
 Apache-2.0 (see `LICENSE`). `stamp/taskbridge.py` and parts of `stamp/llm.py`
 derive from `google-research/ple` sample submissions, Copyright 2026 Google LLC,
 Apache-2.0.
+
+3D geometry uses [Forma](https://github.com/wrong-nebula/forma) v0.4.6
+(Copyright its authors, GPL-3.0). Forma is not part of this repository and is
+not linked: `install.sh` downloads the release binary (sha256-pinned) into the
+gitignored `toolkit/bin/`, and the harness runs it only as a separate process.

@@ -6,5 +6,7 @@ __pycache__/
 .env
 submission.yaml.ablate-bak
 toolkit/wheels/
+# Forma binaries (GPL-3.0): downloaded by install.sh, never committed
+toolkit/bin/
 runs/
 # artifacts/ is committed on purpose (final submission); do not ignore it.

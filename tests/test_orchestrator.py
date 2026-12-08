@@ -514,6 +514,25 @@ async def test_geometry_kind_shortens_plan_and_extends_build(tmp_path):
                                                     "verify": 0.12}
 
 
+async def test_geometry_kind_gets_forma_language_card(tmp_path, monkeypatch):
+  from toolkit.engcalc import forma
+
+  monkeypatch.setattr(forma, "spec_text", lambda topic=None: "FORMA-CARD box(sx, sy, sz)")
+
+  async def recon(sess, task):
+    b = Briefing(["/app/output/model.ifc"])
+    b.kind = "geometry"
+    return b
+
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}])
+  kw["recon"] = recon
+  await orchestrator.run(session, **kw)
+  assert any("FORMA-CARD" in t for t in user_texts(phase_calls(llm, "plan")[0]["messages"]))
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}])  # blind: no card
+  await orchestrator.run(session, **kw)
+  assert not any("FORMA-CARD" in t for t in user_texts(phase_calls(llm, "plan")[0]["messages"]))
+
+
 async def test_world_kind_uses_world_acceptance(tmp_path):
   roots = ["/app/output/"]
   session, llm, clock, calls, kw = make(

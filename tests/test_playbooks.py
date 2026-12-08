@@ -23,7 +23,7 @@ EXPECTED_NAMES = {
     "earthwork-acceptance", "spillway-hydraulics", "lv-cable-sizing", "mv-conveyance",
     "interconnection-review", "device-takeoff", "division-26-specs", "hvac-lcc",
     "piping-flush-mop", "fire-cfd-review", "mep-routing-ifc", "site-model-ifc",
-    "drawing-revision-package", "constraint-register", "memo-writing",
+    "drawing-revision-package", "constraint-register", "memo-writing", "3d-modeling-forma",
 }
 
 
@@ -61,7 +61,7 @@ def test_playbook_sections(path: Path):
 
 
 DISCIPLINES = {"structural", "civil", "electrical", "mechanical", "general"}
-DELIVERABLES = {"calc-package", "memo", "register", "spec", "ifc", "dxf-revision", "xlsx", "mop"}
+DELIVERABLES = {"calc-package", "memo", "register", "spec", "ifc", "mesh", "dxf-revision", "xlsx", "mop"}
 MODALITIES = {"pdf-drawings", "pdf-specs", "xlsx", "dxf", "ifc", "png-sheets", "mixed"}
 
 

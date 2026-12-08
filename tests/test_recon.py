@@ -81,6 +81,16 @@ async def test_probe_collects_python_packages_and_tree():
   assert b.vision_ok is True and b.mcp_index is None
 
 
+async def test_probe_records_machine_arch():
+  s = _session(TREE, None)
+  s.on("uname -m", lambda c: "arm64\n")
+  assert (await recon.probe(s, {}, llm=None)).arch == "aarch64"
+  s = _session(TREE, None)
+  s.on("uname -m", lambda c: "x86_64\n")
+  assert (await recon.probe(s, {}, llm=None)).arch == "x86_64"
+  assert (await recon.probe(_session(TREE, None), {}, llm=None)).arch == ""  # unknown
+
+
 async def test_probe_without_pip_falls_back_to_importlib():
   s = _session(TREE, None)
   s.on("python3 -c", lambda c: "3.10.1" if "version_info" in c else json.dumps({"ezdxf": "1.3"}))

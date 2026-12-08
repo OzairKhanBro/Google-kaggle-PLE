@@ -119,6 +119,16 @@ class Run:
 # --- helpers for injection -----------------------------------------------------------------------
 
 
+def _forma_card() -> str:
+  """`forma spec` output (harness-side binary), or "" when Forma is unavailable or fails."""
+  try:
+    from toolkit.engcalc import forma  # pylint: disable=import-outside-toplevel
+
+    return forma.spec_text()
+  except Exception:  # pylint: disable=broad-except
+    return ""
+
+
 def parse_deliverables(instruction: str) -> list[str]:
   """Fallback deliverable extraction: absolute and `output/` paths with a file extension."""
   found: list[str] = []
@@ -378,9 +388,15 @@ class Orchestrator:
 
     index = PLAYBOOK_DIR / "INDEX.md"
     try:
-      return index.read_text(encoding="utf-8")
+      text = index.read_text(encoding="utf-8")
     except OSError:
-      return "(no playbooks shipped)"
+      text = "(no playbooks shipped)"
+    if self.st.kind == "geometry":  # [rev2] B3c: the Forma language card (~485 tokens) for 3-D work
+      card = _forma_card()
+      if card:
+        text += ("\n\n## Forma geometry kernel (3-D solids; `forma` CLI in bash, `toolkit.engcalc.forma` in python; "
+                 "playbook `3d-modeling-forma`)\n" + card)
+    return text
 
   def _agent(self, history: History) -> Agent:
     llm = _GatedLLM(self.llm, self.session, self._gate)

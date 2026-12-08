@@ -259,15 +259,20 @@ class Toolbox:
 
   # --- execution tools ------------------------------------------------------------
 
+  def _bin_env(self) -> str:
+    """`export` prefix putting the injected `<site>/bin` (forma) on PATH; "" without a site."""
+    site = str(getattr(self.cfg, "site_dir", "") or "")
+    return f"export PATH={site}/bin:$PATH FORMA_BIN={site}/bin/forma; " if site else ""
+
   async def bash(self, command: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
-    wrapped = f"cd {sq(self.session.workdir)} || exit 1; {command}"
+    wrapped = f"cd {sq(self.session.workdir)} || exit 1; {self._bin_env()}{command}"
     result = await self.session.exec(wrapped, timeout_sec=self._timeout(timeout_sec, _deadline))
     return ToolResult(self._truncate(self._exec_text(result)))
 
   async def python(self, code: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
     site = str(getattr(self.cfg, "site_dir", "") or "")
     env = f"PYTHONPATH={site}${{PYTHONPATH:+:$PYTHONPATH}} " if site else ""
-    cmd = f"cd {sq(self.session.workdir)} || exit 1; {env}python3 -c {sq(code)}"
+    cmd = f"cd {sq(self.session.workdir)} || exit 1; {self._bin_env()}{env}python3 -c {sq(code)}"
     result = await self.session.exec(cmd, timeout_sec=self._timeout(timeout_sec, _deadline))
     return ToolResult(self._truncate(self._exec_text(result)))
 

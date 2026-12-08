@@ -10,10 +10,17 @@ longer side (default 1568, the useful limit for vision-model input).
 
 ``render_dxf`` rasterises a DXF model space with ezdxf's matplotlib backend
 (black on white), optionally only the listed layers.
+
+``render_3d`` (plan B3c) renders a 3-D studio preview (quad / iso / front / top ...)
+with the Forma kernel: a scene spec goes through ``scene.to_forma``; an IFC file is
+meshed with ``ifcopenshell.geom`` (world coordinates, project unit), written as one
+``.obj`` per element and loaded part by part. Without a Forma binary it falls back to
+``render_plan`` of the first storey.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -45,8 +52,24 @@ _CLASS_KIND = {
 }
 
 
+def _mesh_xy(verts: Any, faces: Any, offset: Sequence[float] = (0.0, 0.0)) -> Any:
+    v = np.asarray(verts, dtype=float)[:, :2] + np.asarray(offset[:2], dtype=float)
+    tris = [Polygon([v[a], v[b], v[c]]) for a, b, c in faces]
+    tris = [t.buffer(0) for t in tris if t.area > 1e-12]
+    return unary_union(tris).simplify(1e-9) if tris else None
+
+
 def _footprint_from_spec(el: dict) -> Any:
     g = el["geometry"]
+    if g["kind"] == "forma":
+        from toolkit.engcalc import scene  # local: scene imports this module's siblings
+
+        try:
+            mesh = g.get("mesh") or scene.forma_mesh(g)
+        except Exception:  # pylint: disable=broad-except  (no binary / bad script: skip the body)
+            return None
+        at = g.get("at") or (0.0, 0.0, 0.0)
+        return _mesh_xy(mesh["verts"], mesh["faces"], at)
     if g["kind"] == "box":
         x0, y0, _, x1, y1, _ = g["box"]
         return Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
@@ -302,3 +325,75 @@ def render_dxf(dxf_path: str | Path, path: str | Path, layers: Sequence[str] | N
     Frontend(ctx, MatplotlibBackend(ax), config=cfg).draw_layout(msp, finalize=True)
     fig.savefig(str(path), dpi=dpi)
     return {"layers": sorted(l.dxf.name for l in doc.layers if l.is_on()), "entities": len(msp)}
+
+
+def render_3d(spec_or_ifc: dict | str | Path, path: str | Path, view: str = "quad", size: int = 1024,
+              *, timeout: float = 120) -> dict[str, Any]:
+    """Write a 3-D preview PNG with Forma; return ``{"engine", "path", "ok", "report"}``.
+
+    ``spec_or_ifc`` is a scene spec dict or an IFC path. ``view`` is
+    quad|iso|front|back|left|right|top. Rendering is non-strict (IFC meshes need not
+    be welded solids). Falls back to :func:`render_plan` of the first storey (``engine``
+    ``"matplotlib"``) when no Forma binary is found.
+    """
+    from toolkit.engcalc import forma, scene
+
+    path = Path(os.path.realpath(Path(path).parent)) / Path(path).name
+    if forma.find_binary() is None:
+        if isinstance(spec_or_ifc, dict):
+            storey = spec_or_ifc["storeys"][0]["name"]
+        else:
+            f = ifcopenshell.open(str(spec_or_ifc))
+            storey = sorted(f.by_type("IfcBuildingStorey"), key=lambda s: float(s.Elevation or 0.0))[0].Name
+        info = render_plan(spec_or_ifc, storey, path)
+        return {"engine": "matplotlib", "path": str(path), "ok": True, "report": f"forma unavailable; plan view of {storey}", **info}
+    if isinstance(spec_or_ifc, dict):
+        rep = forma.run(scene.to_forma(spec_or_ifc), render=path, view=view, size=size, strict=False,
+                        unit=spec_or_ifc.get("units", "mm"), timeout=timeout, cwd=path.parent)
+    else:
+        rep = _render_ifc_3d(spec_or_ifc, path, view, size, timeout)
+    ok = path.is_file() and path.stat().st_size > 0
+    return {"engine": "forma", "path": str(path), "ok": ok, "report": rep.summary()}
+
+
+def _render_ifc_3d(ifc_path: str | Path, path: Path, view: str, size: int, timeout: float) -> Any:
+    import re
+    import shutil
+
+    from toolkit.engcalc import forma
+
+    f = ifcopenshell.open(str(ifc_path))
+    to_unit = 1.0 / ifcopenshell.util.unit.calculate_unit_scale(f)
+    unit = {1000.0: "mm", 1.0: "m"}.get(round(to_unit, 6), "m")
+    if unit == "m":
+        to_unit = 1.0
+    settings = ifcopenshell.geom.settings()
+    settings.set("use-world-coords", True)
+    work = path.parent / f".{path.stem}_meshes"
+    work.mkdir(exist_ok=True)
+    lines = [f'units("{unit}")']
+    used: set[str] = set()
+    try:
+        for i, el in enumerate(f.by_type("IfcElement")):
+            if el.Representation is None:
+                continue
+            try:
+                shp = ifcopenshell.geom.create_shape(settings, el)
+            except Exception:  # pylint: disable=broad-except
+                continue
+            v = np.array(shp.geometry.verts, dtype=float).reshape(-1, 3) * to_unit
+            t = np.array(shp.geometry.faces, dtype=np.int64).reshape(-1, 3)
+            if not len(t):
+                continue
+            name = re.sub(r"\W", "_", str(el.Tag or el.Name or el.is_a()))
+            name = name if re.match(r"[A-Za-z]", name) else "e_" + name
+            base, k = name, 2
+            while name in used:
+                name, k = f"{base}_{k}", k + 1
+            used.add(name)
+            obj = forma.write_obj(work / f"{i}.obj", {name: (v.tolist(), t.tolist())})
+            lines.append(f'{name} = load("{obj}")')
+        return forma.run("\n".join(lines) + "\n", render=path, view=view, size=size, strict=False,
+                         unit=unit, timeout=timeout, cwd=work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

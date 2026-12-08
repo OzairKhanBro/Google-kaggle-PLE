@@ -2,7 +2,7 @@
 
 One row per playbook; the planner filters rows by the briefing kind (deliverable type) and discipline hint, and loads a playbook when its `when to load` matches the task. Cells may list several values separated by commas. Each playbook has the same sections: When to use, Workflow, Codes and clauses, Quantities to compute, Common agent errors, Verifier checklist, Toolkit. Load `constraint-register` and `memo-writing` alongside any discipline playbook when a register or narrative is a deliverable.
 
-Taxonomy. discipline: structural, civil, electrical, mechanical, general. deliverable type: calc-package, memo, register, spec, ifc, dxf-revision, xlsx, mop. input modality: pdf-drawings, pdf-specs, xlsx, dxf, ifc, png-sheets, mixed.
+Taxonomy. discipline: structural, civil, electrical, mechanical, general. deliverable type: calc-package, memo, register, spec, ifc, mesh, dxf-revision, xlsx, mop. input modality: pdf-drawings, pdf-specs, xlsx, dxf, ifc, png-sheets, mixed.
 
 | name | discipline | deliverable type | input modality | when to load |
 | --- | --- | --- | --- | --- |
@@ -21,6 +21,7 @@ Taxonomy. discipline: structural, civil, electrical, mechanical, general. delive
 | [fire-cfd-review](fire-cfd-review.md) | mechanical | memo, register | pdf-specs, mixed | Fire CFD/smoke-control model review (mesh, design fire, tenability, ASET/RSET) and fire test report validation. |
 | [mep-routing-ifc](mep-routing-ifc.md) | mechanical | ifc | ifc, dxf, pdf-drawings | Route ducts/pipes/trays around keep-outs, author IFC4 elements, clash check, quantities. |
 | [site-model-ifc](site-model-ifc.md) | civil | ifc | pdf-drawings, dxf, ifc | Site/civil IFC: georeferencing, terrain, pads, grading slopes, utilities, cut/fill. |
+| [3d-modeling-forma](3d-modeling-forma.md) | general | ifc, mesh | mixed | Any 3D solid: non-box equipment bodies, enclosures, fittings, 3D previews, mesh export, clearance and section queries via the Forma kernel. |
 | [drawing-revision-package](drawing-revision-package.md) | general | dxf-revision | dxf, pdf-drawings, png-sheets | Revised sheets with clouds/deltas/revision blocks, cross-sheet coordination, transmittal and change log. |
 | [constraint-register](constraint-register.md) | general | register | mixed | Harvest every requirement into ID/Requirement/Source/Required/Provided/Status/Evidence rows and export. |
 | [memo-writing](memo-writing.md) | general | memo | mixed | Structure, citation, and verification of engineering memos and the final summary message. |

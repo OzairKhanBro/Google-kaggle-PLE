@@ -78,6 +78,7 @@ class Briefing:
   workspace: Any = None
   site_dir: str = ""
   docgraph_index: str = ""
+  arch: str = ""  # [rev2] `uname -m` normalised (x86_64 | aarch64); picks the injected native binaries
 
   @property
   def python_tag(self) -> str:
@@ -312,6 +313,13 @@ def _parse_json_dict(out: str) -> dict[str, str]:
   return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
+async def probe_arch(session: Any) -> str:
+  """`uname -m` of the task container as a release-asset arch (`x86_64`, `aarch64`); "" when unknown."""
+  code, out = await _run(session, "uname -m", timeout=30)
+  arch = out.strip().splitlines()[0].strip().lower() if code == 0 and out.strip() else ""
+  return {"arm64": "aarch64", "amd64": "x86_64"}.get(arch, arch)
+
+
 async def probe_tree(session: Any, workdir: str) -> list[tuple[str, int, str]]:
   """(path, size, kind) for files under `workdir`, excluded dirs and denied paths dropped."""
   base = _exclude_find(workdir)
@@ -429,6 +437,7 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
   briefing = Briefing(python, packages, has_pip, tree, wanted, None, total_mb, True)
   briefing.kind = classify_kind(instruction, wanted, getattr(session, "mcp_servers", None))
   briefing.discipline_hint = discipline_hint(instruction)
+  briefing.arch = await probe_arch(session)  # before the gather: inject picks binaries by arch
   sem = asyncio.Semaphore(CONCURRENCY)
 
   async def bounded(name: str, coro: Any, default: Any) -> Any:
@@ -455,7 +464,7 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
     if site:
       cfg.site_dir = str(site)
   await session.log(
-      f"recon: python {python or 'none'}, {len(packages)} packages, pip={has_pip}, {len(tree)} files "
+      f"recon: python {python or 'none'} ({briefing.arch or 'arch?'}), {len(packages)} packages, pip={has_pip}, {len(tree)} files "
       f"({total_mb} MB), deliverables={wanted}, mcp={ {k: len(v) for k, v in (briefing.mcp_index or {}).items()} }, "
       f"vision={briefing.vision_ok}, kind={briefing.kind}, discipline={briefing.discipline_hint or '-'}, "
       f"mirrored={bool(briefing.workspace)}, site={briefing.site_dir or 'none'}"

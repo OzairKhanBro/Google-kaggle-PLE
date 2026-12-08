@@ -9,6 +9,12 @@ into `/tmp/stamp/site`, which the `python` tool prepends to `PYTHONPATH`.
 Returns the site path (and sets `cfg.site_dir`), or `None` when nothing could
 be installed. Shipped bytes are capped at `MAX_SHIP_BYTES`: wheels that do not
 fit are skipped, the pure tier always goes.
+
+[rev2] Native tools: `toolkit/bin/<arch>/<tool>` (downloaded by `install.sh`,
+gitignored; today only the GPL-3.0 Forma binary, called as a separate process)
+goes to `<site>/bin/<tool>` with mode 0755 when `<arch>` matches the task
+container (`briefing.arch` from `uname -m`; default x86_64). The `bash` and
+`python` tools put `<site>/bin` on `PATH` and set `FORMA_BIN`.
 """
 
 from __future__ import annotations
@@ -25,6 +31,9 @@ from stamp import taskbridge
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT = HARNESS_ROOT / "toolkit"
 WHEEL_ROOT = TOOLKIT / "wheels"
+BIN_ROOT = TOOLKIT / "bin"
+BIN_TOOLS = ("forma",)
+DEFAULT_ARCH = "x86_64"  # competition task images are linux/amd64
 PURE_DIRS = ("engcalc", "data", "schemas")
 SITE = "/tmp/stamp/site"
 PAYLOAD = "/tmp/stamp/payload.tgz"
@@ -33,9 +42,9 @@ SKIP_SUFFIXES = (".pyc", ".pyo")
 SKIP_PARTS = ("__pycache__", ".git")
 
 
-def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes, mtime: int) -> None:
+def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes, mtime: int, mode: int = 0o644) -> None:
   info = tarfile.TarInfo(name)
-  info.size, info.mtime, info.mode = len(data), mtime, 0o644
+  info.size, info.mtime, info.mode = len(data), mtime, mode
   tar.addfile(info, io.BytesIO(data))
 
 
@@ -67,11 +76,11 @@ def _add_wheels(tar: tarfile.TarFile, wheel_dir: Path, budget: int, mtime: int) 
   return shipped, skipped
 
 
-def build_payload(python_tag: str) -> tuple[bytes, dict[str, Any]]:
-  """Gzip tar bytes for `python_tag` and a small manifest (what went in, what was skipped)."""
+def build_payload(python_tag: str, arch: str = DEFAULT_ARCH) -> tuple[bytes, dict[str, Any]]:
+  """Gzip tar bytes for `python_tag` / `arch` and a small manifest (what went in, what was skipped)."""
   mtime = int(time.time())
   buf = io.BytesIO()
-  manifest: dict[str, Any] = {"pure": [], "wheels": [], "skipped": [], "wheel_dir": None}
+  manifest: dict[str, Any] = {"pure": [], "wheels": [], "skipped": [], "wheel_dir": None, "bins": []}
   with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=6) as tar:
     pure = 0
     init = TOOLKIT / "__init__.py"
@@ -82,6 +91,13 @@ def build_payload(python_tag: str) -> tuple[bytes, dict[str, Any]]:
       if src.is_dir():
         pure += _add_tree(tar, src, f"toolkit/{name}", mtime)
         manifest["pure"].append(name)
+    for tool in BIN_TOOLS:
+      exe = BIN_ROOT / (arch or DEFAULT_ARCH) / tool
+      if exe.is_file():
+        data = exe.read_bytes()
+        _add_bytes(tar, f"bin/{tool}", data, mtime, mode=0o755)
+        pure += len(data)
+        manifest["bins"].append(tool)
     wheel_dir = WHEEL_ROOT / python_tag if python_tag else None
     if wheel_dir is not None and wheel_dir.is_dir():
       manifest["wheel_dir"] = str(wheel_dir)
@@ -101,7 +117,8 @@ async def ship(session: Any, briefing: Any, cfg: Any = None) -> str | None:
     The site directory, or `None` when the payload could not be installed.
   """
   tag = str(getattr(briefing, "python_tag", "") or "")
-  payload, manifest = build_payload(tag)
+  arch = str(getattr(briefing, "arch", "") or DEFAULT_ARCH)
+  payload, manifest = build_payload(tag, arch)
   try:
     await session.write_file(PAYLOAD, payload)
     result = await session.exec(
@@ -119,6 +136,6 @@ async def ship(session: Any, briefing: Any, cfg: Any = None) -> str | None:
     cfg.site_dir = SITE
   await session.log(
       f"inject: {len(payload)} bytes -> {SITE}; pure={manifest['pure']} wheels({tag or 'no tag'})="
-      f"{[w.split('-')[0] for w in manifest['wheels']]} skipped={manifest['skipped']}"
+      f"{[w.split('-')[0] for w in manifest['wheels']]} skipped={manifest['skipped']} bins({arch})={manifest['bins']}"
   )
   return SITE
