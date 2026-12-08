@@ -175,6 +175,7 @@ image's copy wins. Budget: ≤ 350 MB of wheels in `/opt/harness`, ≤ 120 MB sh
   model writes the spec, never raw ifcopenshell code (BIM-Edit / "Done Is Not Correct" failure mode).
 - `cad_graph.py`, `cad_render.py`, `dxf_ops.py` (rev) — IFC containment/system graph; plan-view and DXF
   renders to PNG for `view_image` self-checks; DXF revision ops list compiled by ezdxf and re-diffed.
+- `forma.py` (rev2): all 3D solid modeling goes through the Forma v0.4.6 geometry kernel (a static musl Rust CLI, GPL-3.0, downloaded at install and never committed, shipped to the task container as `bin/forma`). It has a Python wrapper (`run`, `lint`), the `scene.to_forma` bridge, `kind: forma` equipment bodies written to IFC as `IfcTriangulatedFaceSet`, and `render_3d` quad/iso previews. IFC semantics stay with ifcopenshell. See plan Task B3c.
 - `energy.py` (rev) — EnergyPlus `.idf` parser/summary and output totals (pure text; no EnergyPlus).
 - `clauses.py` + `data/clauses.json` (rev) — clause index generated from docstrings and playbooks.
 - Weighting (rev): hidden tasks are 23 Mech / 18 Elec / 9 Civil / 6 Struct; `mechanical.py` and

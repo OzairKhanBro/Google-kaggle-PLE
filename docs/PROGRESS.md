@@ -28,6 +28,7 @@ Status key: [ ] todo, [~] in progress, [x] done
 - [x] A9 address core review findings and Astra integration review. Short phases reserve a proportional wrap-up window and the subprocess tool enforces the remaining phase budget.
 - [x] A8 local Ollama kit check. The corrected entry passed build (278 s, 641 MiB), model, listen, smoke, MCP and cancel. The initial smoke failure exposed missing original instructions in the model prompts. The corrected prompt path has regression coverage. Official submission still requires exported artifacts and the official model check.
 - [x] B1 units/register/selfcheck  - [x] B2 docs_io  - [x] B3 cad  - [x] B4 structural  - [x] B5 geotech  - [x] B6 electrical  - [x] B7 mechanical+lcc  - [x] B8 playbooks
+- [ ] B3c Forma geometry kernel for all 3D modeling (rev2, 2026-12-09)
 - [x] B3b scene compiler/cad_graph/cad_render/dxf_ops  - [x] B6b electrical depth  - [x] B7a/B7b mechanical depth + energy.py  - [x] B8-rev taxonomy index + B9 clause index
 - [x] C2-rev configs docgraph.env, full-1-fix-round.env  - [x] C3-rev fig1 generated from orchestrator.GRAPH
 
