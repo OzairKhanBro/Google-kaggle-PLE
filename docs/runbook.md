@@ -29,6 +29,8 @@ Use a local judge for rubric tasks by setting `JUDGE_BASE_URL=http://localhost:1
   --model openai-compatible/gemma4:26b --model-base-url http://localhost:11434/v1
 ```
 
+Dev tasks give the agent a 6-hour timeout. STAMP scales its phase deadlines to that budget, so a full-length trial runs for hours. For local dev runs, pass `--max-total-sec 3600` to `tools/ablate.py`. It sets `STAMP_MAX_TOTAL_SEC`, which caps the STAMP budget below the task timeout. Leave it unset in the committed `submission.yaml`.
+
 The inventory skips harness model calls. The upstream evaluator still requires a judge for rubric tasks. The ablation runner writes each independent repeat to its own directory under `~/.cache/plebench/stamp-experiments`, uses one attempt per task, and preserves any existing entry artifacts. Review `runs/ledger.csv` and sample trajectories before expanding the task set.
 
 Export the selected full run after reviewing its results and artifacts. The entry must pass the kit checks with the final model and contain the exported artifacts at the commit cited in the Kaggle writeup.

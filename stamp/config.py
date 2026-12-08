@@ -70,6 +70,7 @@ class Config:
   site_dir: str = ""  # injected toolkit site dir inside the task container
   vision_ok: bool = True  # flipped off by the recon vision probe
   share_skeleton_gate: float = 0.25  # directive turn if no deliverable exists by then
+  max_total_sec: int = 0  # >0 caps the task budget (local dev runs only; unset for submission)
   max_fix_rounds: int = 2
   max_done_rejections: int = 3
   recon_timeout_sec: int = 900  # rev: recon now includes the mirror (<= 400 MB) and the document graph

@@ -145,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--out", type=pathlib.Path, default=RUNS_DIR, help="run directory outside the entry")
   ap.add_argument("--env", type=pathlib.Path, default=ROOT / ".env", help="user env with model keys")
   ap.add_argument("--model-base-url", default="", help="local models only")
+  ap.add_argument("--max-total-sec", type=int, default=0,
+                  help="cap each task's STAMP budget (local dev runs; 0 = task timeout)")
   ap.add_argument("--dry-run", action="store_true")
   a = ap.parse_args(argv)
   if a.trials < 1 or a.parallel < 1:
@@ -156,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
   if a.model.startswith("openai-compatible/") and not (env.get("MODEL_API_KEY") or env.get("OPENAI_API_KEY")):
     env["MODEL_API_KEY"] = "local-model"
   stamp_env = config_env(a.config)
+  if a.max_total_sec > 0:
+    stamp_env["STAMP_MAX_TOTAL_SEC"] = str(a.max_total_sec)
   stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
   out = (a.out if a.out.is_absolute() else pathlib.Path.cwd() / a.out).resolve() / run_name(a.config, a.model, stamp)
   if out.is_relative_to(ROOT):

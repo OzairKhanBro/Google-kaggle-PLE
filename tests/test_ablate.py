@@ -42,3 +42,10 @@ def test_restore_even_when_run_raises(tmp_path):
       raise RuntimeError("boom")
   assert sub.read_text() == ORIG
   assert not list(tmp_path.glob("*.ablate-bak"))
+
+
+def test_max_total_sec_flag_patches_budget_cap(capsys):
+  rc = ablate.main(["--config", "full", "--model", "google-cloud/gemini-4-neon", "--max-total-sec", "3600",
+                    "--dry-run", "--env", "/dev/null"])
+  assert rc == 0
+  assert 'STAMP_MAX_TOTAL_SEC: "3600"' in capsys.readouterr().out

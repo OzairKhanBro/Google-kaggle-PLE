@@ -237,7 +237,7 @@ class Orchestrator:
     self.snapshot = snapshot if snapshot is not None else _import("stamp.verify", "snapshot")
     self.verifier = verifier if verifier is not None else _import("stamp.verify", "verifier")
     self.llm = llm if llm is not None else LLM(cfg, session)
-    self.budget = Budget(_total_sec(session), cfg=cfg, clock=self.clock)
+    self.budget = Budget(_total_sec(session, cap=cfg.max_total_sec), cfg=cfg, clock=self.clock)
     self.state = Run()
     self.ledger = Ledger(os.path.join(cfg.out_dir, "ledger.json"))
     self.state.ledger = self.ledger
@@ -685,12 +685,15 @@ def _write(path: str, text: str) -> None:
     pass
 
 
-def _total_sec(session: Any) -> float:
+def _total_sec(session: Any, cap: float = 0) -> float:
+  """Task budget in seconds: the agent timeout (or time left), capped by `cap` when positive."""
   limits = getattr(session, "limits", None) or {}
   total = limits.get("agent_timeout_sec") if isinstance(limits, dict) else None
   if not isinstance(total, (int, float)) or total <= 0:
     left = session.time_left() if callable(getattr(session, "time_left", None)) else None
     total = left if isinstance(left, (int, float)) and left > 0 else DEFAULT_TOTAL_SEC
+  if cap and cap > 0:
+    total = min(total, cap)
   return float(total)
 
 
