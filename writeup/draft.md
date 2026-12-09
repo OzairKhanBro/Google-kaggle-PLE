@@ -8,6 +8,8 @@ STAMP maintains a constraint ledger that ties each requirement to its source, ch
 
 An integration test exposed a failure in the ledger's update path. The builder replaced a stale check after a violation, but the ledger kept the old code. The recompute phase carried forward a failure that the revised check would clear. The test now exercises that update through the agent's tool call and confirms that the second recompute runs the replacement code.
 
+The first scored dev trajectory (wind-diaphragm-shear, hosted `gemma4:31b` as agent and judge) scored 0.0, and the cause was in the harness, not the model. The harness gave the hosted model the 32k window of a local Ollama default, so compaction triggered at about 16k tokens and summarized the history after nearly every turn. Over 897 requests and two fix rounds, the verifier correctly flagged header-only workbooks, a contents-only calculation PDF and an empty register, but every repair started from a summary without the data it had just read. Compaction thresholds now come from the window the model reports (262,144 tokens). The recon parser also listed an input file and a relative alias as deliverables, which produced stray files outside the task directory. Lesson: a verifier that finds gaps cannot help when the builder cannot retain enough context to close them.
+
 **Add dev evidence.** Compare baseline, recon, document graph, ledger and full verification on the same tasks with the same model, judge and dataset revision. Include one failed design choice supported by a trajectory and the measured failure classes across the 29 tasks.
 
 ## Engineering reasoning
