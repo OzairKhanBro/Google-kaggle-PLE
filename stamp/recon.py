@@ -165,8 +165,13 @@ def deliverables(instruction: str, existing: Any = (), workdir: str = "") -> lis
   """
   found: list[str] = []
   existing = set(existing)
+  # inputs addressed by bare name live in the workdir or in a task directory the
+  # instruction names absolutely ("documents are under `/filesystem/x/`")
+  input_dirs = {workdir.rstrip("/")} if workdir else set()
+  input_dirs |= {m.group(0).rstrip(_TRAIL).rstrip("/") for m in _ABS_PATH.finditer(instruction or "")
+                 if not posixpath.splitext(m.group(0).rstrip(_TRAIL))[1]}
   existing_names = {posixpath.basename(path) for path in existing
-                    if not workdir or posixpath.dirname(path) == workdir.rstrip("/")}
+                    if not workdir or posixpath.dirname(path) in input_dirs}
   for sentence in _SENTENCE.split(instruction or ""):
     keyed = bool(KEYWORDS.search(sentence))
     target = _UNDER_DIR.search(sentence)
@@ -196,8 +201,11 @@ def deliverables(instruction: str, existing: Any = (), workdir: str = "") -> lis
         continue
       if not paths.deny(tok):
         found.append(tok)
+  absolute = [path for path in found if path.startswith("/")]
   unique = {}
   for path in found:
+    if not path.startswith("/") and any(a.endswith("/" + path.lstrip("./")) for a in absolute):
+      continue  # relative alias of an absolute deliverable ("output/submission.zip")
     key = posixpath.normpath(posixpath.join(workdir, path)) if workdir else path
     unique.setdefault(key, path)
   return [path for key, path in unique.items()

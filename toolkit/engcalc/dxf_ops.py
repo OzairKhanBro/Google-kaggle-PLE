@@ -23,6 +23,10 @@ from typing import Any
 
 import ezdxf
 
+from toolkit.engcalc._fonts import ensure_ezdxf_fonts
+
+ensure_ezdxf_fonts()
+
 _OPS = ("add_text", "add_line", "move_entity", "change_layer", "replace_text", "delete_entity")
 
 

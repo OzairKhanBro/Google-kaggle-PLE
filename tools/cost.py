@@ -115,15 +115,18 @@ def append_csv(rows: list[dict[str, Any]], path: pathlib.Path) -> None:
 
 
 def summary(rows: list[dict[str, Any]]) -> str:
-  """Returns a table of mean score, mean usd and mean minutes per config/model."""
+  """Returns a table per config/model: measured n, unmeasured count, mean score over measured
+  tasks, and mean usd and minutes over all rows."""
   groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
   for r in rows:
     groups[(r["config"], r["model"])].append(r)
-  lines = [f"{'config':<20} {'model':<28} {'n':>3} {'score':>7} {'usd':>8} {'min':>7}"]
+  lines = [f"{'config':<20} {'model':<28} {'n':>3} {'unmeas':>6} {'score':>7} {'usd':>8} {'min':>7}"]
   for (cfg, mdl), rs in sorted(groups.items()):
-    n = len(rs)
-    lines.append(f"{cfg:<20} {mdl:<28} {n:>3} {sum(r['score'] for r in rs)/n:>7.3f} "
-                 f"{sum(r['usd'] for r in rs)/n:>8.3f} {sum(float(r['seconds']) for r in rs)/n/60:>7.1f}")
+    measured = [r for r in rs if r.get("failure_class") != "unmeasured"]
+    n, total = len(measured), len(rs)
+    score = f"{sum(r['score'] for r in measured)/n:>7.3f}" if n else f"{'-':>7}"
+    lines.append(f"{cfg:<20} {mdl:<28} {n:>3} {total - n:>6} {score} "
+                 f"{sum(r['usd'] for r in rs)/total:>8.3f} {sum(float(r['seconds']) for r in rs)/total/60:>7.1f}")
   return "\n".join(lines)
 
 

@@ -1,5 +1,7 @@
 """Frozen Kaggle price table (docs/research/05-kaggle-page-intel.md section 1)."""
 
+import warnings
+
 import pytest
 
 from stamp import pricing
@@ -37,9 +39,21 @@ def test_no_cache_tier_charges_input_price():
 
 
 def test_unknown_model_is_free_with_warning():
+  pricing._WARNED.discard("fake")  # pylint: disable=protected-access
   usage = Usage(input_tokens=1_000_000, cache_read_tokens=0, output_tokens=1_000)
   with pytest.warns(UserWarning, match="no price"):
     assert pricing.price("fake", usage) == 0.0
+
+
+def test_unknown_model_warns_once():
+  """D1: serve.log repeated the warning on every model call."""
+  pricing._WARNED.discard("fake-once")  # pylint: disable=protected-access
+  usage = Usage(input_tokens=1, cache_read_tokens=0, output_tokens=1)
+  with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    for _ in range(3):
+      pricing.price("fake-once", usage)
+  assert len([w for w in caught if "no price" in str(w.message)]) == 1
 
 
 def test_all_eleven_models_priced():

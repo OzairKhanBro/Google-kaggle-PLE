@@ -58,4 +58,6 @@ def test_ledger_append_and_summary(tmp_path):
   assert len(got) == 4 and list(got[0]) == cost.FIELDS
   assert got[0]["failure_class"] == "partial" and got[1]["failure_class"] == "unmeasured"
   text = cost.summary(rows)
-  assert "0.250" in text and "1.815" in text  # mean score .25, mean usd (3.18+.45)/2
+  # score is the mean over measured tasks only (D1: an unmeasured task is not a 0); usd covers all rows
+  assert "0.500" in text and "1.815" in text
+  assert text.splitlines()[1].split()[2:4] == ["1", "1"]  # n measured, unmeasured

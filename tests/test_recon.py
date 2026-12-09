@@ -299,3 +299,20 @@ async def test_probe_sets_kind_and_discipline():
   s2.instruction = "Export the storeys to /filesystem/x__blind/output/model.ifc and route the pipe."
   b2 = await recon.probe(s2, {}, llm=None)
   assert b2.kind == "geometry"
+
+
+PLE_INSTRUCTION = (
+    "You are working in `/filesystem/x__blind`. The project documents are under `/filesystem/x__blind/` "
+    "(read `task.md` there first); write your deliverable to `/filesystem/x__blind/output/submission.zip`.\n\n"
+    "Write a first COMPLETE version of `output/submission.zip` within your first ~100 steps.\n"
+    "Write **`output/submission.zip`** containing exactly these five files: design_basis.md and calcs.pdf."
+)
+
+
+def test_ple_instruction_lists_only_the_absolute_deliverable():
+  """D1 wind shakedown: `task.md` (an input in the named task dir) and the relative alias were listed."""
+  tree = ["/filesystem/x__blind/task.md", "/filesystem/x__blind/templates/design_basis.md"]
+  found = recon.deliverables(PLE_INSTRUCTION, tree, "/filesystem")
+  assert "task.md" not in found
+  assert "output/submission.zip" not in found
+  assert found[0] == "/filesystem/x__blind/output/submission.zip"

@@ -45,6 +45,9 @@ def normalize(model_name: str) -> str:
   return model_name.rsplit("/", 1)[-1].strip().lower()
 
 
+_WARNED: set[str] = set()  # unpriced models already reported (warn once per model)
+
+
 def price(model_name: str, usage: Usage) -> float:
   """Returns the USD cost of one model call.
 
@@ -53,12 +56,15 @@ def price(model_name: str, usage: Usage) -> float:
     usage: Token counts; `input_tokens` includes the cached tokens.
 
   Returns:
-    Cost in USD; `0.0` (with a `UserWarning`) for a model
-    missing from the table.
+    Cost in USD; `0.0` (with a `UserWarning`, once per model) for a
+    model missing from the table.
   """
   key = normalize(model_name)
   tier = PRICES.get(key)
   if tier is None:
+    if key in _WARNED:
+      return 0.0
+    _WARNED.add(key)
     warnings.warn(f"no price for model {model_name!r}: cost counted as 0.0", UserWarning)
     return 0.0
   cached = max(0, min(int(usage.cache_read_tokens), int(usage.input_tokens)))

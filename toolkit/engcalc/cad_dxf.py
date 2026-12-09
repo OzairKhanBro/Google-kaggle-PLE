@@ -14,6 +14,10 @@ from typing import Any
 import ezdxf
 from ezdxf import bbox
 
+from toolkit.engcalc._fonts import ensure_ezdxf_fonts
+
+ensure_ezdxf_fonts()
+
 _GRID_LAYER = re.compile(r"grid|axis|col.?line", re.IGNORECASE)
 _GRID_LABEL = re.compile(r"^[A-Z]{1,2}$|^[0-9]{1,3}$|^[A-Z]{1,2}\.?[0-9]{1,2}$|^[0-9]{1,2}\.?[0-9]$")
 

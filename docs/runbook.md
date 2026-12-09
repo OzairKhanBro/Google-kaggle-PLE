@@ -20,6 +20,8 @@ On Apple Silicon, set `DOCKER_DEFAULT_PLATFORM=linux/amd64` for the dev run. If 
 
 Accept the dataset gate and set a read token as `HF_TOKEN` in the ignored `.env`. [PLE dev dataset](https://huggingface.co/datasets/google/physical-engineerings-last-exam)
 
+Hosted Gemma (used for D1, 2026-12-09): set `MODEL_API_KEY`, `JUDGE_API_KEY`, `JUDGE_BASE_URL=https://ollama.com/v1` and `JUDGE_MODEL=gemma4:31b` in `.env`. Then pass `--model openai-compatible/gemma4:31b --model-base-url https://ollama.com/v1` to `tools/ablate.py`. Hosted `gemma4:*` gets a 262,144-token window and local hosts keep 32,768; `STAMP_CONTEXT_WINDOW` overrides either. Never commit `.env`.
+
 Use a local judge for rubric tasks by setting `JUDGE_BASE_URL=http://localhost:11434/v1`, a nonempty local `JUDGE_API_KEY`, and `JUDGE_MODEL=gemma4:26b` in `.env`. Record the model and judge settings in the writeup.
 
 ```sh

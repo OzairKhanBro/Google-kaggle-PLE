@@ -25,10 +25,16 @@ def vision_capability(model: str) -> bool | None:
   return None
 
 
-def _context_window(model: str) -> int | None:
+_LOCAL_HOSTS = ("localhost", "127.", "0.0.0.0", "[::1]", "host.docker.internal")
+
+
+def _context_window(model: str, base_url: str = "") -> int | None:
   name = model.lower().rsplit("/", 1)[-1]
   if name.startswith("gemma4:"):
-    return 32768  # local Ollama default recorded in the local runbook
+    host = base_url.split("://", 1)[-1].lower()
+    if not host or host.startswith(_LOCAL_HOSTS):
+      return 32768  # local Ollama default num_ctx recorded in the local runbook
+    return 262144  # hosted gemma4 (Ollama cloud reports context_length 262144)
   for prefix, size in (("gpt-oss", 131072), ("gemma-4", 262144), ("claude-", 200000),
                        ("gemini-", 1048576), ("llama-4-maverick", 1048576)):
     if name.startswith(prefix):
@@ -72,6 +78,7 @@ class Config:
   share_skeleton_gate: float = 0.25  # directive turn if no deliverable exists by then
   max_total_sec: int = 0  # >0 caps the task budget (local dev runs only; unset for submission)
   max_fix_rounds: int = 2
+  context_window: int = 0  # >0 overrides the per-model window that sets the compaction thresholds
   max_done_rejections: int = 3
   recon_timeout_sec: int = 900  # rev: recon now includes the mirror (<= 400 MB) and the document graph
   docgraph: bool = True  # STAMP_DOCGRAPH=0 disables the document graph (ablation E2b)
@@ -114,7 +121,7 @@ class Config:
       if raw is None or raw == "":
         continue
       values[field.name] = _parse(field.type, raw, field.default)
-    window = _context_window(values["model_name"])
+    window = values.get("context_window") or _context_window(values["model_name"], values["base_url"])
     if window is not None:
       output = values.setdefault("max_output_tokens", min(cls.max_output_tokens, window // 4))
       values.setdefault("compact_at_tokens", min(cls.compact_at_tokens, int(window * 0.55)))

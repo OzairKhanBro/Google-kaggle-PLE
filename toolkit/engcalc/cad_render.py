@@ -307,6 +307,8 @@ def render_dxf(dxf_path: str | Path, path: str | Path, layers: Sequence[str] | N
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, ColorPolicy, Configuration
     from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
+    from toolkit.engcalc._fonts import ensure_ezdxf_fonts
+    ensure_ezdxf_fonts()
 
     doc = ezdxf.readfile(str(dxf_path))
     if layers is not None:
