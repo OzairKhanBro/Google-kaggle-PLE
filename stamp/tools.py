@@ -260,9 +260,9 @@ class Toolbox:
   # --- execution tools ------------------------------------------------------------
 
   def _bin_env(self) -> str:
-    """`export` prefix putting the injected `<site>/bin` (forma) on PATH; "" without a site."""
+    """`export` prefix putting the injected `<site>/bin` (sculta) on PATH; "" without a site."""
     site = str(getattr(self.cfg, "site_dir", "") or "")
-    return f"export PATH={site}/bin:$PATH FORMA_BIN={site}/bin/forma; " if site else ""
+    return f"export PATH={site}/bin:$PATH SCULTA_BIN={site}/bin/sculta; " if site else ""
 
   async def bash(self, command: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
     wrapped = f"cd {sq(self.session.workdir)} || exit 1; {self._bin_env()}{command}"

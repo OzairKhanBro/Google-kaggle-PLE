@@ -24,19 +24,19 @@ Geometry by element type (all numbers in the project unit, world coordinates):
 * ``pipe``   path of ``[x,y,z]`` with ``diameter``
 * ``equipment``/``proxy`` box; ``equipment`` defaults to ``IfcDistributionElement`` (system-assignable),
   ``ifc_class`` may name any concrete IfcDistributionElement subtype (e.g. ``IfcUnitaryEquipment``).
-* ``equipment``/``proxy`` may instead take a Forma body
-  ``{"kind":"forma","script":"<Forma-Pipe>","part":name,"at"?:[x,y,z]}``: the compiler evaluates the
-  script with the Forma kernel (``--strict``; failures are spec errors), reads the part's ``.obj``
+* ``equipment``/``proxy`` may instead take a Sculta body
+  ``{"kind":"sculta","script":"<Sculta-Pipe>","part":name,"at"?:[x,y,z]}``: the compiler evaluates the
+  script with the Sculta kernel (``--strict``; failures are spec errors), reads the part's ``.obj``
   export, scales it from the script unit to the project unit and writes it as an
   ``IfcTriangulatedFaceSet`` body placed at ``at`` (default origin, i.e. the script is in world
-  coordinates). The resolved mesh is embedded in ``to_solution_py`` output, so the grader needs no Forma.
+  coordinates). The resolved mesh is embedded in ``to_solution_py`` output, so the grader needs no Sculta.
 
 Keep-outs become ``IfcBuildingElementProxy`` boxes tagged with ``Pset_STAMP_KeepOut`` so the clash
 check reports anything entering them. Polylines produce one IFC segment per straight run, all with
 ``Tag`` = spec id; pairs within one spec id are never reported as clashes.
 
-Forma bridge (plan B3c): :func:`to_forma` compiles a spec to a Forma-Pipe script (one named part per
-spec id, keep-outs as ``_keepout_*`` helpers) and :func:`forma_check` evaluates it strict, renders
+Sculta bridge (plan B3c): :func:`to_sculta` compiles a spec to a Sculta-Pipe script (one named part per
+spec id, keep-outs as ``_keepout_*`` helpers) and :func:`sculta_check` evaluates it strict, renders
 ``quad.png``, exports ``scene.glb`` and runs ``clearance(a, b)`` for every element / keep-out pair whose
 AABBs are within ``tol``: an independent cross-check of the ``cad_clash`` result.
 
@@ -65,7 +65,7 @@ import ifcopenshell
 import ifcopenshell.api
 import ifcopenshell.validate
 
-from toolkit.engcalc import cad_ifc, forma
+from toolkit.engcalc import cad_ifc, sculta
 from toolkit.engcalc.cad_clash import clash as _clash
 from toolkit.engcalc.cad_ifc import IfcBuilder
 
@@ -75,7 +75,7 @@ _GEOMETRY_KIND = {
     "tray": "path", "busway": "path", "equipment": "box", "proxy": "box",
 }
 _SYSTEM_TYPES = ("duct", "pipe", "tray", "busway", "equipment")
-_FORMA_TYPES = ("equipment", "proxy")  # element types that may carry a {"kind": "forma"} body
+_SCULTA_TYPES = ("equipment", "proxy")  # element types that may carry a {"kind": "sculta"} body
 REQ_PSET = "Pset_STAMP_Requirements"
 KEEPOUT_PSET = "Pset_STAMP_KeepOut"
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "scene.schema.json"
@@ -121,9 +121,9 @@ def _add_element(b: IfcBuilder, el: dict, storey: Any) -> list[Any]:
     t, g = el["type"], el["geometry"]
     name = el.get("name") or el["id"]
     out: list[Any] = []
-    if g.get("kind") == "forma":
+    if g.get("kind") == "sculta":
         if "mesh" not in g:
-            raise ValueError(f"element {el['id']!r}: Forma body not resolved (compile_ifc / to_solution_py resolve it)")
+            raise ValueError(f"element {el['id']!r}: Sculta body not resolved (compile_ifc / to_solution_py resolve it)")
         m = np.eye(4)
         m[:3, 3] = np.array([float(v) for v in g.get("at") or (0, 0, 0)]) * b._k
         cls = "IfcBuildingElementProxy" if t == "proxy" else el.get("ifc_class", "IfcDistributionElement")
@@ -245,22 +245,22 @@ def _check_positive(g: dict, keys: tuple[str, ...], where: str, errs: list[str])
             errs.append(f"{where}: geometry needs positive number {k!r}")
 
 
-def _check_forma(g: dict, where: str, errs: list[str]) -> None:
+def _check_sculta(g: dict, where: str, errs: list[str]) -> None:
     has_script = isinstance(g.get("script"), str) and g["script"].strip() and isinstance(g.get("part"), str) and g["part"]
     mesh = g.get("mesh")
     has_mesh = isinstance(mesh, dict) and isinstance(mesh.get("verts"), list) and isinstance(mesh.get("faces"), list)
     if not has_script and not has_mesh:
-        errs.append(f"{where}: geometry kind 'forma' needs 'script' (Forma-Pipe text) and 'part' (the part to use)")
+        errs.append(f"{where}: geometry kind 'sculta' needs 'script' (Sculta-Pipe text) and 'part' (the part to use)")
     at = g.get("at")
     if at is not None and (not isinstance(at, list) or len(at) != 3 or not all(_is_num(v) for v in at)):
-        errs.append(f"{where}: forma 'at' must be [x, y, z]")
+        errs.append(f"{where}: sculta 'at' must be [x, y, z]")
 
 
 def _check_geometry(el: dict, where: str, errs: list[str]) -> None:
     g, t = el.get("geometry"), el["type"]
     want = _GEOMETRY_KIND[t]
-    if isinstance(g, dict) and g.get("kind") == "forma" and t in _FORMA_TYPES:
-        _check_forma(g, where, errs)
+    if isinstance(g, dict) and g.get("kind") == "sculta" and t in _SCULTA_TYPES:
+        _check_sculta(g, where, errs)
         return
     if not isinstance(g, dict) or g.get("kind") != want:
         errs.append(f"{where}: element type {t!r} needs geometry kind {want!r}, got {g.get('kind') if isinstance(g, dict) else g!r}")
@@ -421,7 +421,7 @@ def compile_ifc(
     errs = validate_spec(spec)
     if errs:
         raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
-    spec = resolve_forma(spec)
+    spec = resolve_sculta(spec)
     b, guids = build_model(spec)
     out_ifc = Path(out_ifc)
     b.save(out_ifc)
@@ -461,7 +461,7 @@ def to_solution_py(spec: dict, out_name: str = "model.ifc") -> str:
     errs = validate_spec(spec)
     if errs:
         raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
-    spec = resolve_forma(spec)
+    spec = resolve_sculta(spec)
     me = inspect.getsource(sys.modules[__name__])
     core = me.split("# --- BEGIN STANDALONE CORE")[1].split("# --- END STANDALONE CORE")[0]
     core = core.split("\n", 1)[1]  # drop the remainder of the marker line
@@ -496,7 +496,7 @@ def to_solution_py(spec: dict, out_name: str = "model.ifc") -> str:
     return head + "# ---- IfcBuilder (inlined) ----\n" + builder_src + "\n\n# ---- scene compiler core (inlined) ----\n" + core + tail
 
 
-# -- Forma bridge (plan B3c) -------------------------------------------------------
+# -- Sculta bridge (plan B3c) -------------------------------------------------------
 _UNITS_CALL = re.compile(r"""^\s*units\(\s*["'](\w+)["']\s*\)\s*(#.*)?$""", re.M)
 _RESERVED = frozenset("def for in range units del pi sqrt sin cos tan asin acos atan atan2 abs true false "
                       "box cyl cone sphere torus pipe gear extrude2d revolve loft thread tube load".split())
@@ -508,54 +508,54 @@ def _tmpdir(prefix: str) -> str:
     return os.path.realpath(tempfile.mkdtemp(prefix=prefix))
 
 
-def forma_mesh(geom: dict, units: str = "mm", *, timeout: float = 60) -> dict:
-    """Evaluate one ``{"kind": "forma"}`` body and return ``{"verts", "faces"}`` in ``units``.
+def sculta_mesh(geom: dict, units: str = "mm", *, timeout: float = 60) -> dict:
+    """Evaluate one ``{"kind": "sculta"}`` body and return ``{"verts", "faces"}`` in ``units``.
 
     Raises :class:`SceneSpecError` when the script fails ``--strict`` or lacks the part,
-    and :class:`forma.FormaUnavailable` when no binary is found.
+    and :class:`sculta.ScultaUnavailable` when no binary is found.
     """
     if "script" not in geom and "mesh" in geom:
         return geom["mesh"]
     part = str(geom["part"])
-    work = _tmpdir("forma-body-")
+    work = _tmpdir("sculta-body-")
     try:
         obj = Path(work) / "body.obj"
-        rep = forma.run(geom["script"], out=[obj], unit=units, strict=True, scene=True, timeout=timeout, cwd=work)
+        rep = sculta.run(geom["script"], out=[obj], unit=units, strict=True, scene=True, timeout=timeout, cwd=work)
         if not rep.ok:
-            raise SceneSpecError("forma --strict failed: " + "; ".join(rep.errors or [rep.raw.strip()[:500]]))
+            raise SceneSpecError("sculta --strict failed: " + "; ".join(rep.errors or [rep.raw.strip()[:500]]))
         if part not in rep.parts:
-            raise SceneSpecError(f"forma part {part!r} not found; script parts: {sorted(rep.parts)} (prefix helpers with _)")
-        objs = forma.read_obj(obj)
+            raise SceneSpecError(f"sculta part {part!r} not found; script parts: {sorted(rep.parts)} (prefix helpers with _)")
+        objs = sculta.read_obj(obj)
         if part not in objs:
-            raise SceneSpecError(f"forma part {part!r} missing from the .obj export")
-        k = forma.UNIT_TO_M[rep.unit] / forma.UNIT_TO_M[units]
+            raise SceneSpecError(f"sculta part {part!r} missing from the .obj export")
+        k = sculta.UNIT_TO_M[rep.unit] / sculta.UNIT_TO_M[units]
         v, f = objs[part]
         return {"verts": [[round(c * k, 6) for c in p] for p in v], "faces": [list(t) for t in f]}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def resolve_forma(spec: dict) -> dict:
-    """Copy of ``spec`` with every Forma body evaluated into ``geometry["mesh"]`` (unchanged if none)."""
-    if not any(el.get("geometry", {}).get("kind") == "forma" for el in spec.get("elements", [])):
+def resolve_sculta(spec: dict) -> dict:
+    """Copy of ``spec`` with every Sculta body evaluated into ``geometry["mesh"]`` (unchanged if none)."""
+    if not any(el.get("geometry", {}).get("kind") == "sculta" for el in spec.get("elements", [])):
         return spec
     out = copy.deepcopy(spec)
     errs = []
     for el in out["elements"]:
         g = el["geometry"]
-        if g.get("kind") != "forma":
+        if g.get("kind") != "sculta":
             continue
         try:
-            g["mesh"] = forma_mesh(g, out.get("units", "mm"))
-        except (SceneSpecError, forma.FormaUnavailable) as exc:
+            g["mesh"] = sculta_mesh(g, out.get("units", "mm"))
+        except (SceneSpecError, sculta.ScultaUnavailable) as exc:
             errs.append(f"element {el['id']!r}: {exc}")
     if errs:
         raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
     return out
 
 
-def forma_names(spec: dict) -> dict[str, str]:
-    """Spec element / keep-out id -> Forma identifier (sanitised; keep-outs are ``_keepout_*`` helpers)."""
+def sculta_names(spec: dict) -> dict[str, str]:
+    """Spec element / keep-out id -> Sculta identifier (sanitised; keep-outs are ``_keepout_*`` helpers)."""
     names: dict[str, str] = {}
     used: set[str] = set()
     for el in spec.get("elements", []):
@@ -632,7 +632,7 @@ def _storey_elev(spec: dict, name: str) -> float:
     return next(float(s["elevation"]) for s in spec["storeys"] if s["name"] == name)
 
 
-def _element_forma(spec: dict, el: dict, name: str, ov: float) -> list[str]:
+def _element_sculta(spec: dict, el: dict, name: str, ov: float) -> list[str]:
     t, g = el["type"], el["geometry"]
     kind = g.get("kind")
     if kind == "box":
@@ -642,13 +642,13 @@ def _element_forma(spec: dict, el: dict, name: str, ov: float) -> list[str]:
         top = float(g["z"]) if g.get("z") is not None else _storey_elev(spec, el["storey"])
         pts = ", ".join(_v((p[0], p[1])) for p in g["points"])
         return [f"{name} = extrude2d([{pts}], {_f(top - float(g['thickness']))}, {_f(top)})"]
-    if kind == "forma":
+    if kind == "sculta":
         src = g["script"]
         m = _UNITS_CALL.search(src)
-        k = forma.UNIT_TO_M[m.group(1)] / forma.UNIT_TO_M[spec.get("units", "mm")] if m else 1.0
+        k = sculta.UNIT_TO_M[m.group(1)] / sculta.UNIT_TO_M[spec.get("units", "mm")] if m else 1.0
         body = _UNITS_CALL.sub("", src).strip("\n")
         part, at = str(g["part"]), g.get("at")
-        lines = [f"# --- forma body of {el['id']} ---", body]
+        lines = [f"# --- sculta body of {el['id']} ---", body]
         expr = part + (f" | scale({_f(k)}, {_f(k)}, {_f(k)})" if abs(k - 1.0) > 1e-12 else "") + (f" | move({', '.join(_f(c) for c in at)})" if at else "")
         if expr != name:
             lines.append(f"{name} = {expr}")
@@ -671,13 +671,13 @@ def _element_forma(spec: dict, el: dict, name: str, ov: float) -> list[str]:
     return lines
 
 
-def to_forma(spec: dict) -> str:
-    """Compile a scene spec to a Forma-Pipe script (one named part per spec element).
+def to_sculta(spec: dict) -> str:
+    """Compile a scene spec to a Sculta-Pipe script (one named part per spec element).
 
     Boxes -> ``box(..., at=, z0=)``; slabs -> ``extrude2d``; each straight run of a path
     -> a box (rectangular section) or ``cyl`` (pipe; ``tube`` when not axis-aligned), the
     runs of one id joined with ``add`` and overlapped by :data:`JOIN_OVERLAP_MM` at the
-    joints; Forma bodies are embedded (their ``units()`` line dropped, rescaled if needed);
+    joints; Sculta bodies are embedded (their ``units()`` line dropped, rescaled if needed);
     keep-outs -> ``_keepout_*`` helpers (queryable, excluded from exports).
     Raises :class:`SceneSpecError` when the spec is invalid.
     """
@@ -685,11 +685,11 @@ def to_forma(spec: dict) -> str:
     if errs:
         raise SceneSpecError("invalid scene spec:\n" + "\n".join(f"  - {e}" for e in errs))
     units = spec.get("units", "mm")
-    ov = JOIN_OVERLAP_MM * 0.001 / forma.UNIT_TO_M[units]
-    names = forma_names(spec)
-    lines = [f"# scene {spec['project']!r} compiled by toolkit.engcalc.scene.to_forma", f'units("{units}")']
+    ov = JOIN_OVERLAP_MM * 0.001 / sculta.UNIT_TO_M[units]
+    names = sculta_names(spec)
+    lines = [f"# scene {spec['project']!r} compiled by toolkit.engcalc.scene.to_sculta", f'units("{units}")']
     for el in spec["elements"]:
-        lines += _element_forma(spec, el, names[el["id"]], ov)
+        lines += _element_sculta(spec, el, names[el["id"]], ov)
     for i, ko in enumerate(spec.get("keepouts") or []):
         kid = ko.get("id") or f"KEEPOUT-{i + 1}"
         x0, y0, z0, x1, y1, z1 = (float(v) for v in ko["box"])
@@ -698,13 +698,13 @@ def to_forma(spec: dict) -> str:
 
 
 def _spec_aabb(spec: dict, el: dict) -> tuple[np.ndarray, np.ndarray] | None:
-    """Conservative AABB of one spec element (``None`` for Forma bodies without a resolved mesh)."""
+    """Conservative AABB of one spec element (``None`` for Sculta bodies without a resolved mesh)."""
     g, t = el["geometry"], el["type"]
     kind = g.get("kind")
     if kind == "box":
         b = np.asarray(g["box"], float)
         return b[:3], b[3:]
-    if kind == "forma":
+    if kind == "sculta":
         if "mesh" not in g:
             return None
         v = np.asarray(g["mesh"]["verts"], float) + np.asarray(g.get("at") or (0, 0, 0), float)
@@ -723,19 +723,19 @@ def _spec_aabb(spec: dict, el: dict) -> tuple[np.ndarray, np.ndarray] | None:
     return p.min(axis=0) - r, p.max(axis=0) + r
 
 
-def forma_check(spec: dict, out_dir: str | Path, *, tol: float = 0.0, render: bool = True, timeout: float = 120) -> forma.FormaReport:
-    """Evaluate ``to_forma(spec)`` strict, render ``quad.png``, export ``scene.glb``, and query clearances.
+def sculta_check(spec: dict, out_dir: str | Path, *, tol: float = 0.0, render: bool = True, timeout: float = 120) -> sculta.ScultaReport:
+    """Evaluate ``to_sculta(spec)`` strict, render ``quad.png``, export ``scene.glb``, and query clearances.
 
     A ``clearance(a, b)`` query is added for every element/element and element/keep-out
-    pair whose AABBs are within ``tol`` (project units); Forma bodies are paired with
-    everything. Writes ``scene.forma`` (the script) to ``out_dir``. The report's
+    pair whose AABBs are within ``tol`` (project units); Sculta bodies are paired with
+    everything. Writes ``scene.sculta`` (the script) to ``out_dir``. The report's
     ``clearances`` use spec ids (``status`` CLEAR / CONTACT / INTERSECTING); compare
     with :func:`compile_ifc`'s ``clashes`` (``cad_clash``).
     """
     out = Path(os.path.realpath(out_dir))
     out.mkdir(parents=True, exist_ok=True)
-    names = forma_names(spec)
-    script = to_forma(spec)
+    names = sculta_names(spec)
+    script = to_sculta(spec)
     boxes: list[tuple[str, Any, bool]] = [(el["id"], _spec_aabb(spec, el), False) for el in spec["elements"]]
     for i, ko in enumerate(spec.get("keepouts") or []):
         b = np.asarray(ko["box"], float)
@@ -751,8 +751,8 @@ def forma_check(spec: dict, out_dir: str | Path, *, tol: float = 0.0, render: bo
                     continue
             queries.append(f"clearance({names[ia]}, {names[ib]})")
     script += "\n".join(queries) + ("\n" if queries else "")
-    (out / "scene.forma").write_text(script, encoding="utf-8")
-    rep = forma.run(script, out=[out / "scene.glb"], render=(out / "quad.png") if render else None,
+    (out / "scene.sculta").write_text(script, encoding="utf-8")
+    rep = sculta.run(script, out=[out / "scene.glb"], render=(out / "quad.png") if render else None,
                     unit=spec.get("units", "mm"), timeout=timeout, cwd=out)
     rep.names = {v: k for k, v in names.items()}
     return rep

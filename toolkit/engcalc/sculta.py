@@ -1,17 +1,17 @@
-"""Forma geometry kernel wrapper: run Forma-Pipe scripts, parse the report, read OBJ meshes.
+"""Sculta geometry kernel wrapper: run Sculta-Pipe scripts, parse the report, read OBJ meshes.
 
-Forma (``wrong-nebula/forma``, pinned v0.4.6, GPL-3.0) is a static musl Rust CLI
-that evaluates the declarative Forma-Pipe language into watertight polyhedral
+Sculta (``wrong-nebula/sculta``, pinned v0.4.6, GPL-3.0) is a static musl Rust CLI
+that evaluates the declarative Sculta-Pipe language into watertight polyhedral
 solids. The harness never links or ships its source: ``install.sh`` downloads
-the binary into ``toolkit/bin/<arch>/forma`` (sha256-pinned), ``stamp/inject``
-copies it to ``<site>/bin/forma`` in the task container, and this module calls
+the binary into ``toolkit/bin/<arch>/sculta`` (sha256-pinned), ``stamp/inject``
+copies it to ``<site>/bin/sculta`` in the task container, and this module calls
 it only as a separate process.
 
-Units: Forma numbers are metres unless the script calls ``units("mm")`` (or
+Units: Sculta numbers are metres unless the script calls ``units("mm")`` (or
 ``--unit``); the report header carries ``unit=<u>`` except for metres. ``.obj``
 and ``.stl`` exports keep model units, ``.glb`` is scaled to metres.
 
-Report format (``forma eval``, text mode)::
+Report format (``sculta eval``, text mode)::
 
     OK [21.21ms] parts=2 unit=mm
     - ahu: V=8 F=6 WT=ok NM=0 B=0 g=0 vol=4320000000.000 bbox=[..]..[..] size=[..]
@@ -23,7 +23,7 @@ Report format (``forma eval``, text mode)::
 min_dist 0) and ``INTERSECTING`` (volumes overlap). Exit codes: 0 ok, 1 script
 or I/O error, 2 CLI usage, 3 strict manifold check failed.
 
-Reference: Forma skill card ``.agents/skills/forma/SKILL.md`` and ``forma --help``.
+Reference: Sculta skill card ``.agents/skills/sculta/SKILL.md`` and ``sculta --help``.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
-FORMA_VERSION = "0.4.6"
+SCULTA_VERSION = "0.4.6"
 _HERE = Path(__file__).resolve()
 UNIT_TO_M = {"m": 1.0, "cm": 0.01, "mm": 0.001, "um": 1e-6, "in": 0.0254, "ft": 0.3048}
 
@@ -52,8 +52,8 @@ _KV = re.compile(r"\b(V|F|WT|NM|B|g|vol)=(\S+)")
 _CLEAR = re.compile(r"^clearance\(\s*([^,\s]+)\s*,\s*([^)\s]+)\s*\):\s*([A-Z_]+)\W*?(?:.*?min_dist=([-\d.eE+]+))?")
 
 
-class FormaUnavailable(RuntimeError):
-    """No Forma binary was found (see :func:`find_binary`)."""
+class ScultaUnavailable(RuntimeError):
+    """No Sculta binary was found (see :func:`find_binary`)."""
 
 
 def host_arch() -> str:
@@ -69,28 +69,28 @@ def _executable(p: str | Path | None) -> str | None:
 
 
 def find_binary() -> str | None:
-    """Path to the Forma binary, or ``None``.
+    """Path to the Sculta binary, or ``None``.
 
-    Order: ``$FORMA_BIN`` (may be a wrapper script), ``<site>/bin/forma`` (the
-    injected toolkit: this file lives at ``<site>/toolkit/engcalc/forma.py``),
-    ``toolkit/bin/<host arch>/forma`` (downloaded by ``install.sh``), ``forma`` on ``PATH``.
+    Order: ``$SCULTA_BIN`` (may be a wrapper script), ``<site>/bin/sculta`` (the
+    injected toolkit: this file lives at ``<site>/toolkit/engcalc/sculta.py``),
+    ``toolkit/bin/<host arch>/sculta`` (downloaded by ``install.sh``), ``sculta`` on ``PATH``.
     """
-    return (_executable(os.environ.get("FORMA_BIN"))
-            or _executable(_HERE.parents[2] / "bin" / "forma")
-            or _executable(_HERE.parents[1] / "bin" / host_arch() / "forma")
-            or shutil.which("forma"))
+    return (_executable(os.environ.get("SCULTA_BIN"))
+            or _executable(_HERE.parents[2] / "bin" / "sculta")
+            or _executable(_HERE.parents[1] / "bin" / host_arch() / "sculta")
+            or shutil.which("sculta"))
 
 
 def _require() -> str:
     exe = find_binary()
     if exe is None:
-        raise FormaUnavailable("forma binary not found: set FORMA_BIN, or run install.sh (downloads toolkit/bin/<arch>/forma)")
+        raise ScultaUnavailable("sculta binary not found: set SCULTA_BIN, or run install.sh (downloads toolkit/bin/<arch>/sculta)")
     return exe
 
 
 @dataclass
-class FormaReport:
-    """Parsed ``forma eval`` output. ``ok`` = exit 0, an ``OK`` header and no ``ERR:`` lines.
+class ScultaReport:
+    """Parsed ``sculta eval`` output. ``ok`` = exit 0, an ``OK`` header and no ``ERR:`` lines.
 
     ``parts`` maps part name -> ``{wt, nm, genus, vol, bbox: [[min], [max]], size, v, f, b}``
     in model units (``unit``); ``queries`` are the ``query:`` lines without the prefix.
@@ -105,7 +105,7 @@ class FormaReport:
     files: list[str] = field(default_factory=list)
     raw: str = ""
     exit_code: int = 0
-    names: dict[str, str] = field(default_factory=dict)  # forma part name -> caller id (scene bridge)
+    names: dict[str, str] = field(default_factory=dict)  # sculta part name -> caller id (scene bridge)
     warnings: list[str] = field(default_factory=list)  # --critique lint lines, e.g. "lint[WARN|THIN_WALL]: ..."
 
     @property
@@ -128,7 +128,7 @@ class FormaReport:
         return None
 
     def summary(self, max_parts: int = 40) -> str:
-        head = f"forma {'OK' if self.ok else 'FAILED'} [{self.ms:.1f} ms] parts={len(self.parts)} unit={self.unit}"
+        head = f"sculta {'OK' if self.ok else 'FAILED'} [{self.ms:.1f} ms] parts={len(self.parts)} unit={self.unit}"
         lines = [head]
         for name, p in list(self.parts.items())[:max_parts]:
             lines.append(f"- {name}: WT={p.get('wt')} NM={p.get('nm')} g={p.get('genus')} vol={p.get('vol')} size={p.get('size')}")
@@ -147,9 +147,9 @@ def _num(s: str) -> Any:
     return int(f) if re.fullmatch(r"-?\d+", s) else f
 
 
-def parse_output(text: str, exit_code: int = 0) -> FormaReport:
-    """Parse ``forma eval`` text output into a :class:`FormaReport`."""
-    r = FormaReport(ok=False, raw=text, exit_code=exit_code)
+def parse_output(text: str, exit_code: int = 0) -> ScultaReport:
+    """Parse ``sculta eval`` text output into a :class:`ScultaReport`."""
+    r = ScultaReport(ok=False, raw=text, exit_code=exit_code)
     header_ok = False
     for line in text.splitlines():
         s = line.strip()
@@ -184,7 +184,7 @@ def _call(args: Sequence[str], script: str, timeout: float, cwd: str | Path | No
     try:
         p = subprocess.run([_require(), *args], input=script, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
-        return 124, f"ERR: forma timed out after {timeout:.0f}s\n"
+        return 124, f"ERR: sculta timed out after {timeout:.0f}s\n"
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
@@ -192,15 +192,15 @@ def run(
     script: str, *, out: Sequence[str | Path] = (), render: str | Path | None = None, view: str = "quad",
     size: int | None = None, draw: str | Path | None = None, scene: bool = True, strict: bool = True,
     critique: bool = False, unit: str | None = None, timeout: float = 60, cwd: str | Path | None = None,
-) -> FormaReport:
-    """Evaluate a Forma-Pipe ``script`` and return the parsed report.
+) -> ScultaReport:
+    """Evaluate a Sculta-Pipe ``script`` and return the parsed report.
 
-    ``out`` lists mesh exports (``.obj .glb .step .stl .3mf``); Forma keeps only one
+    ``out`` lists mesh exports (``.obj .glb .step .stl .3mf``); Sculta keeps only one
     ``--out`` per call, so extra exports run as further calls. ``render`` writes a
     PNG preview (``view`` quad|iso|front|back|left|right|top, ``size`` px), ``draw`` a
     3-view SVG blueprint. ``scene`` exports every named part (``_`` helpers stay
     local). ``unit`` sets the default model unit (a script ``units()`` call wins).
-    ``files`` lists the outputs that exist afterwards. Raises :class:`FormaUnavailable`.
+    ``files`` lists the outputs that exist afterwards. Raises :class:`ScultaUnavailable`.
     """
     outs = [os.path.abspath(o) for o in out]
     base = ["eval", "--strict" if strict else "--no-strict"]
@@ -233,7 +233,7 @@ def run(
 
 
 def lint(script: str, *, unit: str | None = None, timeout: float = 60, cwd: str | Path | None = None) -> dict[str, Any]:
-    """``forma lint --json``: ``{clean, findings, contacts: [{a, b, kind, min_distance}]}``."""
+    """``sculta lint --json``: ``{clean, findings, contacts: [{a, b, kind, min_distance}]}``."""
     args = ["lint", "--json"] + (["--unit", unit] if unit else []) + ["-"]
     code, text = _call(args, script, timeout, cwd)
     start = text.find("{")
@@ -245,7 +245,7 @@ def lint(script: str, *, unit: str | None = None, timeout: float = 60, cwd: str 
 
 @lru_cache(maxsize=4)
 def spec_text(topic: str | None = None) -> str:
-    """``forma spec`` (the ~485-token language card), or "" when Forma is unavailable."""
+    """``sculta spec`` (the ~485-token language card), or "" when Sculta is unavailable."""
     if find_binary() is None:
         return ""
     code, text = _call(["spec"] + (["--topic", topic] if topic else []), "", 30, None)

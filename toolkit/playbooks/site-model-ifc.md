@@ -53,7 +53,7 @@ Building or reviewing a site/civil model in IFC: terrain, grading surfaces, road
 
 ## Toolkit
 - `cad`: DXF contour/point/text extraction with coordinates; IFC4 authoring (site, storeys, slabs, walls, pipes, proxies) and read/summary; AABB clash checks; triangulation helpers where present.
-- `forma` (playbook `3d-modeling-forma`): pad, structure and equipment solids (`extrude2d`, `revolve`), clearance and section queries, `cad_render.render_3d` previews; terrain TINs stay as IFC triangulated face sets.
+- `sculta` (playbook `3d-modeling-sculta`): pad, structure and equipment solids (`extrude2d`, `revolve`), clearance and section queries, `cad_render.render_3d` previews; terrain TINs stay as IFC triangulated face sets.
 - `geotech`: cut/fill by average end area or surface differencing helpers.
 - `units`: survey ft/m, ac/ha, yd³/m³.
 - `docs_io`: PDF grading plan text; xlsx quantity export; zip build.

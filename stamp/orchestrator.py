@@ -119,12 +119,12 @@ class Run:
 # --- helpers for injection -----------------------------------------------------------------------
 
 
-def _forma_card() -> str:
-  """`forma spec` output (harness-side binary), or "" when Forma is unavailable or fails."""
+def _sculta_card() -> str:
+  """`sculta spec` output (harness-side binary), or "" when Sculta is unavailable or fails."""
   try:
-    from toolkit.engcalc import forma  # pylint: disable=import-outside-toplevel
+    from toolkit.engcalc import sculta  # pylint: disable=import-outside-toplevel
 
-    return forma.spec_text()
+    return sculta.spec_text()
   except Exception:  # pylint: disable=broad-except
     return ""
 
@@ -391,11 +391,11 @@ class Orchestrator:
       text = index.read_text(encoding="utf-8")
     except OSError:
       text = "(no playbooks shipped)"
-    if self.st.kind == "geometry":  # [rev2] B3c: the Forma language card (~485 tokens) for 3-D work
-      card = _forma_card()
+    if self.st.kind == "geometry":  # [rev2] B3c: the Sculta language card (~485 tokens) for 3-D work
+      card = _sculta_card()
       if card:
-        text += ("\n\n## Forma geometry kernel (3-D solids; `forma` CLI in bash, `toolkit.engcalc.forma` in python; "
-                 "playbook `3d-modeling-forma`)\n" + card)
+        text += ("\n\n## Sculta geometry kernel (3-D solids; `sculta` CLI in bash, `toolkit.engcalc.sculta` in python; "
+                 "playbook `3d-modeling-sculta`)\n" + card)
     return text
 
   def _agent(self, history: History) -> Agent:

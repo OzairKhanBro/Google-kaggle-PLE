@@ -60,23 +60,23 @@ async def test_inject_reports_failure(tmp_path, monkeypatch):
   assert getattr(cfg, "site_dir", "") == ""
 
 
-async def test_inject_ships_forma_binary_for_task_arch(tmp_path, monkeypatch):
+async def test_inject_ships_sculta_binary_for_task_arch(tmp_path, monkeypatch):
   monkeypatch.setattr(inject, "WHEEL_ROOT", tmp_path / "none")
   bin_root = tmp_path / "bin"
   (bin_root / "x86_64").mkdir(parents=True)
-  (bin_root / "x86_64" / "forma").write_bytes(b"\x7fELF fake")
+  (bin_root / "x86_64" / "sculta").write_bytes(b"\x7fELF fake")
   monkeypatch.setattr(inject, "BIN_ROOT", bin_root)
   payload, manifest = inject.build_payload("cp311", arch="x86_64")
   with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
-    info = tar.getmember("bin/forma")
+    info = tar.getmember("bin/sculta")
     assert info.mode == 0o755 and tar.extractfile(info).read() == b"\x7fELF fake"
-  assert manifest["bins"] == ["forma"]
+  assert manifest["bins"] == ["sculta"]
   payload, manifest = inject.build_payload("cp311", arch="aarch64")  # no binary for this arch
   with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
-    assert "bin/forma" not in tar.getnames()
+    assert "bin/sculta" not in tar.getnames()
   assert manifest["bins"] == []
   s = ExecSession()
   b = _briefing("3.11.4")
   b.arch = "x86_64"
   await inject.ship(s, b, Config())
-  assert "bin/forma" in _names(s)
+  assert "bin/sculta" in _names(s)

@@ -12,9 +12,9 @@ longer side (default 1568, the useful limit for vision-model input).
 (black on white), optionally only the listed layers.
 
 ``render_3d`` (plan B3c) renders a 3-D studio preview (quad / iso / front / top ...)
-with the Forma kernel: a scene spec goes through ``scene.to_forma``; an IFC file is
+with the Sculta kernel: a scene spec goes through ``scene.to_sculta``; an IFC file is
 meshed with ``ifcopenshell.geom`` (world coordinates, project unit), written as one
-``.obj`` per element and loaded part by part. Without a Forma binary it falls back to
+``.obj`` per element and loaded part by part. Without a Sculta binary it falls back to
 ``render_plan`` of the first storey.
 """
 
@@ -61,11 +61,11 @@ def _mesh_xy(verts: Any, faces: Any, offset: Sequence[float] = (0.0, 0.0)) -> An
 
 def _footprint_from_spec(el: dict) -> Any:
     g = el["geometry"]
-    if g["kind"] == "forma":
+    if g["kind"] == "sculta":
         from toolkit.engcalc import scene  # local: scene imports this module's siblings
 
         try:
-            mesh = g.get("mesh") or scene.forma_mesh(g)
+            mesh = g.get("mesh") or scene.sculta_mesh(g)
         except Exception:  # pylint: disable=broad-except  (no binary / bad script: skip the body)
             return None
         at = g.get("at") or (0.0, 0.0, 0.0)
@@ -331,38 +331,38 @@ def render_dxf(dxf_path: str | Path, path: str | Path, layers: Sequence[str] | N
 
 def render_3d(spec_or_ifc: dict | str | Path, path: str | Path, view: str = "quad", size: int = 1024,
               *, timeout: float = 120) -> dict[str, Any]:
-    """Write a 3-D preview PNG with Forma; return ``{"engine", "path", "ok", "report"}``.
+    """Write a 3-D preview PNG with Sculta; return ``{"engine", "path", "ok", "report"}``.
 
     ``spec_or_ifc`` is a scene spec dict or an IFC path. ``view`` is
     quad|iso|front|back|left|right|top. Rendering is non-strict (IFC meshes need not
     be welded solids). Falls back to :func:`render_plan` of the first storey (``engine``
-    ``"matplotlib"``) when no Forma binary is found.
+    ``"matplotlib"``) when no Sculta binary is found.
     """
-    from toolkit.engcalc import forma, scene
+    from toolkit.engcalc import sculta, scene
 
     path = Path(os.path.realpath(Path(path).parent)) / Path(path).name
-    if forma.find_binary() is None:
+    if sculta.find_binary() is None:
         if isinstance(spec_or_ifc, dict):
             storey = spec_or_ifc["storeys"][0]["name"]
         else:
             f = ifcopenshell.open(str(spec_or_ifc))
             storey = sorted(f.by_type("IfcBuildingStorey"), key=lambda s: float(s.Elevation or 0.0))[0].Name
         info = render_plan(spec_or_ifc, storey, path)
-        return {"engine": "matplotlib", "path": str(path), "ok": True, "report": f"forma unavailable; plan view of {storey}", **info}
+        return {"engine": "matplotlib", "path": str(path), "ok": True, "report": f"sculta unavailable; plan view of {storey}", **info}
     if isinstance(spec_or_ifc, dict):
-        rep = forma.run(scene.to_forma(spec_or_ifc), render=path, view=view, size=size, strict=False,
+        rep = sculta.run(scene.to_sculta(spec_or_ifc), render=path, view=view, size=size, strict=False,
                         unit=spec_or_ifc.get("units", "mm"), timeout=timeout, cwd=path.parent)
     else:
         rep = _render_ifc_3d(spec_or_ifc, path, view, size, timeout)
     ok = path.is_file() and path.stat().st_size > 0
-    return {"engine": "forma", "path": str(path), "ok": ok, "report": rep.summary()}
+    return {"engine": "sculta", "path": str(path), "ok": ok, "report": rep.summary()}
 
 
 def _render_ifc_3d(ifc_path: str | Path, path: Path, view: str, size: int, timeout: float) -> Any:
     import re
     import shutil
 
-    from toolkit.engcalc import forma
+    from toolkit.engcalc import sculta
 
     f = ifcopenshell.open(str(ifc_path))
     to_unit = 1.0 / ifcopenshell.util.unit.calculate_unit_scale(f)
@@ -393,9 +393,9 @@ def _render_ifc_3d(ifc_path: str | Path, path: Path, view: str, size: int, timeo
             while name in used:
                 name, k = f"{base}_{k}", k + 1
             used.add(name)
-            obj = forma.write_obj(work / f"{i}.obj", {name: (v.tolist(), t.tolist())})
+            obj = sculta.write_obj(work / f"{i}.obj", {name: (v.tolist(), t.tolist())})
             lines.append(f'{name} = load("{obj}")')
-        return forma.run("\n".join(lines) + "\n", render=path, view=view, size=size, strict=False,
+        return sculta.run("\n".join(lines) + "\n", render=path, view=view, size=size, strict=False,
                          unit=unit, timeout=timeout, cwd=work)
     finally:
         shutil.rmtree(work, ignore_errors=True)

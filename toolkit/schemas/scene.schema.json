@@ -33,7 +33,7 @@
             "oneOf": [
               {
                 "type": "object", "required": ["kind", "box"], "additionalProperties": false,
-                "description": "column / equipment / proxy (equipment / proxy may use kind forma instead)",
+                "description": "column / equipment / proxy (equipment / proxy may use kind sculta instead)",
                 "properties": {
                   "kind": {"const": "box"},
                   "box": {"type": "array", "minItems": 6, "maxItems": 6, "items": {"type": "number"}, "description": "[xmin, ymin, zmin, xmax, ymax, zmax]"}
@@ -53,10 +53,10 @@
               },
               {
                 "type": "object", "required": ["kind"], "additionalProperties": false,
-                "description": "equipment / proxy body from the Forma geometry kernel: evaluated --strict, part exported as .obj, written as IfcTriangulatedFaceSet placed at 'at'",
+                "description": "equipment / proxy body from the Sculta geometry kernel: evaluated --strict, part exported as .obj, written as IfcTriangulatedFaceSet placed at 'at'",
                 "properties": {
-                  "kind": {"const": "forma"},
-                  "script": {"type": "string", "description": "Forma-Pipe script; units(\"mm\"|\"m\") optional (defaults to the project unit); prefix helpers with _."},
+                  "kind": {"const": "sculta"},
+                  "script": {"type": "string", "description": "Sculta-Pipe script; units(\"mm\"|\"m\") optional (defaults to the project unit); prefix helpers with _."},
                   "part": {"type": "string", "description": "Name of the script part that is the element body."},
                   "at": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}, "description": "Translation in project units (default [0,0,0]: script in world coordinates)."},
                   "mesh": {"type": "object", "description": "Resolved mesh {verts: [[x,y,z]], faces: [[i,j,k]] (0-based)}; filled by the compiler."}

@@ -11,10 +11,10 @@ be installed. Shipped bytes are capped at `MAX_SHIP_BYTES`: wheels that do not
 fit are skipped, the pure tier always goes.
 
 [rev2] Native tools: `toolkit/bin/<arch>/<tool>` (downloaded by `install.sh`,
-gitignored; today only the GPL-3.0 Forma binary, called as a separate process)
+gitignored; today only the GPL-3.0 Sculta binary, called as a separate process)
 goes to `<site>/bin/<tool>` with mode 0755 when `<arch>` matches the task
 container (`briefing.arch` from `uname -m`; default x86_64). The `bash` and
-`python` tools put `<site>/bin` on `PATH` and set `FORMA_BIN`.
+`python` tools put `<site>/bin` on `PATH` and set `SCULTA_BIN`.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT = HARNESS_ROOT / "toolkit"
 WHEEL_ROOT = TOOLKIT / "wheels"
 BIN_ROOT = TOOLKIT / "bin"
-BIN_TOOLS = ("forma",)
+BIN_TOOLS = ("sculta",)
 DEFAULT_ARCH = "x86_64"  # competition task images are linux/amd64
 PURE_DIRS = ("engcalc", "data", "schemas")
 SITE = "/tmp/stamp/site"

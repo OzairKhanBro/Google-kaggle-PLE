@@ -23,7 +23,7 @@ EXPECTED_NAMES = {
     "earthwork-acceptance", "spillway-hydraulics", "lv-cable-sizing", "mv-conveyance",
     "interconnection-review", "device-takeoff", "division-26-specs", "hvac-lcc",
     "piping-flush-mop", "fire-cfd-review", "mep-routing-ifc", "site-model-ifc",
-    "drawing-revision-package", "constraint-register", "memo-writing", "3d-modeling-forma",
+    "drawing-revision-package", "constraint-register", "memo-writing", "3d-modeling-sculta",
 }
 
 
