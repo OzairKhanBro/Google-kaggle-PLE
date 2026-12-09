@@ -35,13 +35,15 @@ for v in 3.10 3.11 3.12 3.13; do
 done
 du -sh "$WHEELS" 2>/dev/null || true
 
-# Sculta geometry kernel (plan B3c; upstream renamed from Forma, binary still named
-# forma inside the v0.4.6 release archives): static musl CLI, GPL-3.0, called only as a
+# Sculta geometry kernel (plan B3c): static musl CLI, GPL-3.0, called only as a
 # separate process. Never committed (toolkit/bin/ is gitignored); downloaded here
 # per arch, sha256-pinned, and shipped to the task container as bin/sculta by
 # stamp/inject.py. Best effort: a failure warns and the install continues.
+# The v0.4.6 release archives still use the pre-rename asset prefix and binary
+# name, held only in SCULTA_ASSET; the binary is installed as `sculta`.
 SCULTA_VERSION="v0.4.6"
 SCULTA_URL="https://github.com/wrong-nebula/sculta/releases/download/$SCULTA_VERSION"
+SCULTA_ASSET="forma"  # upstream asset prefix and archive member name (unchanged since the rename)
 download() {  # curl when present, else the venv's Python (bookworm base may lack curl)
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --retry 3 -o "$2" "$1"
@@ -52,10 +54,10 @@ download() {  # curl when present, else the venv's Python (bookworm base may lac
 fetch_sculta() {
   local arch="$1" sha="$2" dest="$SRC/toolkit/bin/$1" tmp
   tmp="$(mktemp -d)"
-  if download "$SCULTA_URL/forma-linux-$arch-musl.tar.gz" "$tmp/sculta.tgz" \
+  if download "$SCULTA_URL/$SCULTA_ASSET-linux-$arch-musl.tar.gz" "$tmp/sculta.tgz" \
     && echo "$sha  $tmp/sculta.tgz" | sha256sum -c --status - \
-    && tar xzf "$tmp/sculta.tgz" -C "$tmp" forma; then
-    mkdir -p "$dest" && install -m 0755 "$tmp/forma" "$dest/sculta"
+    && tar xzf "$tmp/sculta.tgz" -C "$tmp" "$SCULTA_ASSET"; then
+    mkdir -p "$dest" && install -m 0755 "$tmp/$SCULTA_ASSET" "$dest/sculta"
     echo "install.sh: sculta $SCULTA_VERSION ($arch) -> $dest/sculta"
   else
     echo "install.sh: WARNING sculta $SCULTA_VERSION ($arch) download or sha256 check failed (continuing without it)"
