@@ -1,0 +1,18 @@
+# D2/D3 12-task subset (dataset revision 9ca4de831267). 3 per discipline, mixed graders.
+# wind-diaphragm-shear is held out: it was the D1 debugging task.
+# structural
+seismic-diaphragm-shear
+roof-deck-design
+eor-review-corrections
+# civil
+foundation-strategy
+frame-extension-method
+shoring-design-verification
+# electrical
+lv-cable-sizing
+mv-conveyance-study
+permission-to-operate-memo
+# mechanical
+heat-rejection-life-cycle-cost
+fire-test-validation-memo
+data-hall-mep-routing

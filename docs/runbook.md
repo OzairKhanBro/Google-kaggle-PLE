@@ -42,3 +42,16 @@ cd upstream/ple
 uv run python -m kit artifacts ../.. --from /absolute/path/to/selected-run
 uv run python -m kit check ../.. --cancel-test
 ```
+
+## Queued experiments (not started; waiting on the user's go-ahead)
+
+`configs/d2-subset.txt` lists the D2/D3 subset. It has three tasks per discipline across the checks, checks-judge and rubric graders, with three MCP tasks and one IFC routing task. Graders per task: structural seismic and roof-deck (checks), eor-review (checks-judge); civil frame-extension (checks), foundation-strategy (checks-judge), shoring (rubric, MCP); electrical mv-conveyance (checks), lv-cable (checks-judge), permission-to-operate (rubric, MCP); mechanical heat-rejection and data-hall-mep-routing (checks), fire-test memo (rubric). Run each config with the same model, judge and dataset revision:
+
+```sh
+TASKS=$(grep -v '^#' configs/d2-subset.txt | paste -sd, -)
+for c in baseline recon docgraph ledger verify full; do
+  .venv/bin/python tools/ablate.py --config $c --tasks "$TASKS" --model <model> [--model-base-url <url>]
+done
+```
+
+D3 then reruns `full-effort-high` and `full-no-vision` on the same tasks. Compare the summary's measured `n` and `unmeas` columns before quoting any mean.
