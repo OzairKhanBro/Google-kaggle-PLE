@@ -38,3 +38,14 @@ def test_context_window_override():
                                 "STAMP_CONTEXT_WINDOW": "131072"})
   assert cfg.context_window == 131072
   assert cfg.hard_compact_at == int(131072 * 0.75) - cfg.max_output_tokens
+
+
+def test_error_breaker_knob():
+  assert config.Config().error_breaker == 3
+  assert config.Config.from_env({"STAMP_ERROR_BREAKER": "0"}).error_breaker == 0
+
+
+def test_register_ids_knob():
+  assert config.Config().register_ids is True
+  assert config.ENV_NAMES["register_ids"] == "STAMP_REGISTER_IDS"
+  assert config.Config.from_env({"STAMP_REGISTER_IDS": "0"}).register_ids is False

@@ -32,6 +32,15 @@ Status key: [ ] todo, [~] in progress, [x] done
 - [x] B3c-rename (2026-12-09): the kernel is Sculta (`wrong-nebula/sculta`, npm `sculta-3d` 0.4.6; the npm build is WASM under Node). The v0.4.6 native musl archives are unchanged (same sha256 pins), but upstream kept a legacy asset prefix and binary name inside them. `install.sh` is the only place those names appear, and it installs the binary as `toolkit/bin/<arch>/sculta`. The harness, docs, plan and tests use Sculta throughout: `engcalc.sculta`, `SCULTA_BIN`, scene `kind: sculta`, `to_sculta`/`sculta_check`, playbook `3d-modeling-sculta`. Tests: 551 passed with `SCULTA_BIN` (Docker busybox:musl shim around the aarch64 binary), 545 passed + 6 skipped without it.
 - [x] B3b scene compiler/cad_graph/cad_render/dxf_ops  - [x] B6b electrical depth  - [x] B7a/B7b mechanical depth + energy.py  - [x] B8-rev taxonomy index + B9 clause index
 - [x] C2-rev configs docgraph.env, full-1-fix-round.env  - [x] C3-rev fig1 generated from orchestrator.GRAPH
+- [x] P07 competitor ideas (2026-12-14, plan `docs/research/07-competitor-ideas-plan.md`, survey `06`).
+  - T1: register-ID completeness. Recon builds `required_ids`; acceptance marks a register `incomplete` when IDs from a family it already lists are missing or a hard ledger row was dropped; zip members are checked too; the builder is sent back once. Knob `STAMP_REGISTER_IDS`.
+  - T2: repeated-tool-error breaker (nudge at 3 identical errors, end the run at 6, reset per run). Knob `STAMP_ERROR_BREAKER`.
+  - T3: authority precedence, masked-failure, guard-band and BOM-ceil rules in the prompts and playbooks.
+  - T4: `tools/compare.py` (paired bootstrap, honest denominator, judge check); `ablate.py` writes `run_meta.json` with the judge.
+  - T6: a PASS is dropped when the finalize fixups change a deliverable.
+  - T7: `configs/compact-150k.env` is queued in the runbook.
+  - Open: T5 (egress telemetry) waits for a D2 run log; T8 (path regression tests) waits for the dev-task instruction text, since `dev_set.yaml` has only paths.
+  - Tests: 586 passed, 6 skipped.
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.

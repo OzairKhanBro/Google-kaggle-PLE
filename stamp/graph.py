@@ -89,8 +89,12 @@ def g_time_cut(s: State) -> bool:
 
 
 def g_done_rejected(s: State) -> bool:
-  return ("ledger" in s.enabled and bool(_missing(s.acceptance)) and s.run.done_rejections < s.cfg.max_done_rejections
-          and s.budget.can_start_fix_round(0.0))
+  """A "done" with a non-ok deliverable goes back to the builder (at most `max_done_rejections` times);
+  a deliverable that only lacks register IDs (`incomplete`, plan 07 T1) sends it back once."""
+  if not ("ledger" in s.enabled and bool(_missing(s.acceptance)) and s.run.done_rejections < s.cfg.max_done_rejections
+          and s.budget.can_start_fix_round(0.0)):
+    return False
+  return not only_incomplete(s.acceptance) or getattr(s.run, "incomplete_rejections", 0) < 1
 
 
 def g_flips_to_builder(s: State) -> bool:
@@ -182,6 +186,14 @@ def kind_shares(cfg: Config, kind: str) -> dict[str, float]:
 
 
 def _missing(report: Any) -> list[str]:
+  """The non-ok deliverables of a failed acceptance; an `incomplete` one carries its missing IDs."""
   if report is None or getattr(report, "ok", True):
     return []
-  return [p for p, s, _ in (getattr(report, "items", None) or []) if s != "ok"] or ["(see acceptance report)"]
+  return [f"{p} (incomplete: {d})" if s == "incomplete" else p
+          for p, s, d in (getattr(report, "items", None) or []) if s != "ok"] or ["(see acceptance report)"]
+
+
+def only_incomplete(report: Any) -> bool:
+  """True when every non-ok deliverable is `incomplete` (present and readable, register IDs missing)."""
+  bad = [s for _, s, _ in (getattr(report, "items", None) or []) if s != "ok"]
+  return bool(bad) and all(s == "incomplete" for s in bad)

@@ -297,3 +297,97 @@ async def test_agent_reraises_cancelled(tmp_path):
   agent = Agent(LLM(cfg, session), CancellingToolbox(), cfg, session, History(cfg))
   with pytest.raises(taskbridge.Cancelled):
     await agent.run("sys", "task", role="rw", effort="low", deadline=time.monotonic() + 600)
+
+
+# --- register-ID completeness (plan 07 Task 1) ------------------------------------------------------
+
+
+def _xlsx(rows) -> bytes:
+  import openpyxl
+
+  wb = openpyxl.Workbook()
+  for row in rows:
+    wb.active.append(list(row))
+  buf = io.BytesIO()
+  wb.save(buf)
+  return buf.getvalue()
+
+
+def _register_session(path: str, data: bytes) -> ExecSession:
+  session = ExecSession(workdir="/app")
+  session.on("__STAMP_STAT__", _stat_handler({path: f"file {len(data)}"}), anywhere=True)
+  session.files[path] = data
+  return session
+
+
+REQUIRED = [f"C-{n:02d}" for n in range(1, 11)]
+
+
+async def test_register_missing_ids_is_incomplete():
+  path = "/app/output/comment_register.xlsx"
+  rows = [("Comment ID", "Disposition")] + [(c, "accepted") for c in REQUIRED if c not in ("C-04", "C-09")]
+  session = _register_session(path, _xlsx(rows))
+  report = await verify.acceptance(session, None, [path], required_ids=REQUIRED)
+  (p, status, detail), = report.items
+  assert status == "incomplete" and report.ok is False
+  assert detail == "missing IDs: C-04, C-09"
+
+
+async def test_complete_register_is_ok_and_other_families_are_ignored():
+  path = "/app/output/comment_register.csv"
+  body = "id,disposition\n" + "".join(f"C{n},accepted\n" for n in range(1, 11))  # C1 == C-01
+  session = _register_session(path, body.encode())
+  required = REQUIRED + ["RFI-031", "S-201"]  # families the register does not list: not its rows
+  report = await verify.acceptance(session, None, [path], required_ids=required)
+  assert report.items[0][1] == "ok" and report.ok is True
+
+
+async def test_register_check_knob_off_and_non_register_deliverable():
+  path = "/app/output/comment_register.csv"
+  session = _register_session(path, b"id,disposition\nC-01,accepted\n")
+  report = await verify.acceptance(session, None, [path], cfg=Config(register_ids=False), required_ids=REQUIRED)
+  assert report.items[0][1] == "ok"
+  path = "/app/output/loads.csv"  # no register name, no id column: not checked
+  session = _register_session(path, b"case,kips\nC-01,12\n")
+  report = await verify.acceptance(session, None, [path], required_ids=REQUIRED)
+  assert report.items[0][1] == "ok"
+
+
+def test_sheet_number_only_instruction_requires_no_ids():
+  from stamp import recon
+
+  text = ("Revise drawing sheets S-201, S-202 and A-101 per the EOR markups and cite ACI 318 §25.4.\n"
+          "Deliver the revised index to /app/output/sheet_register.xlsx.")
+  assert recon.required_ids(text) == []
+
+
+async def test_ledger_export_with_dropped_hard_row_is_incomplete(tmp_path):
+  from toolkit.engcalc.register import Register
+
+  ledger = Ledger(str(tmp_path / "ledger.json"))
+  for row_id, hard in (("H1", True), ("H2", True), ("S1", False)):
+    ledger.apply("add", id=row_id, text=f"requirement {row_id}", hard=hard)
+  exported = Register.from_ledger([r.to_dict() for r in ledger.rows if r.id != "H2"])
+  path = "/app/output/register.md"
+  session = _register_session(path, exported.to_md().encode())
+  report = await verify.acceptance(session, None, [path], ledger=ledger)
+  assert report.items[0][1] == "incomplete" and "H2" in report.items[0][2] and "S1" not in report.items[0][2]
+  full = Register.from_ledger([r.to_dict() for r in ledger.rows])
+  session = _register_session(path, full.to_md().encode())
+  assert (await verify.acceptance(session, None, [path], ledger=ledger)).items[0][1] == "ok"
+
+
+async def test_register_inside_zip_is_checked_and_listing_capped():
+  required = [f"R-{n}" for n in range(1, 41)]
+  buf = io.BytesIO()
+  with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("constraint_register.csv", "ID,Requirement\nR-1,a\nR-2,b\n")
+    z.writestr("memo.md", "# memo\n")
+  path = "/app/output/submission.zip"
+  session = _register_session(path, buf.getvalue())
+  session.on("python3 -c", lambda c: "None\nconstraint_register.csv\nmemo.md\n")
+  report = await verify.acceptance(session, None, [path], required_ids=required)
+  status, detail = report.items[0][1], report.items[0][2]
+  assert status == "incomplete"
+  assert detail.startswith("missing IDs: R-3, R-4") and "(+8 more)" in detail
+  assert detail.count("R-") == 30

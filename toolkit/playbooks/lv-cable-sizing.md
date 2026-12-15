@@ -35,6 +35,7 @@ Sizing conductors, conduits, and overcurrent protection for feeders and branch c
 - Forgetting the 125% continuous factor, or applying it twice (to the load and the OCPD).
 - Using nameplate FLA instead of Table 430.248/250 for motor conductors.
 - Counting the neutral as current-carrying when it is not (or vice versa, 310.15(E)).
+- Masked failure: Where a shortcut and a full method exist (e.g. recompression-only vs full consolidation settlement, VD without lug or termination limits, flexure without deflection), compute both; if the verdicts differ, the full method governs and a pass that relies on the shortcut is a gap. Here: size on VD and ampacity, then re-check at the lug/termination temperature limit (60/75°C column); a pass that ignores the termination limit is a gap.
 - Voltage drop with round-trip length in the three-phase formula (double counting), or dc resistance instead of ac at the right pf.
 - Not upsizing the EGC when the phase conductors are upsized for voltage drop.
 - Conduit fill using 53% or 31% for > 2 conductors.

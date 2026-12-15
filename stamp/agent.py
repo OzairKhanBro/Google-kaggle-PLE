@@ -41,6 +41,8 @@ class Agent:
   def __init__(self, llm: Any, toolbox: Any, cfg: Any, session: Any, history: Any):
     self.llm, self.toolbox, self.cfg, self.session, self.history = llm, toolbox, cfg, session, history
     self.steps = 0
+    self._err_key: tuple[str, str] | None = None
+    self._err_count = 0
 
   async def run(
       self,
@@ -60,6 +62,7 @@ class Agent:
     history = self.history
     history.set_system(system)
     self.paused = False
+    self._err_key, self._err_count = None, 0  # each run (phase) starts a fresh error streak
     if user is not None and history.task is None:
       history.set_task(user)
     elif user is not None:
@@ -94,7 +97,9 @@ class Agent:
           history.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                           "content": "Phase completed without executing this call."})
         return reply.text or last_text
-      await self._execute(reply, deadline, min(turn_deadline, deadline - wrap_window))
+      if await self._execute(reply, deadline, min(turn_deadline, deadline - wrap_window)):
+        self.paused = pause_at is not None  # error breaker ends the run like a cut-off
+        return last_text
 
   async def _chat(self, tools, effort, tool_choice, phase, deadline) -> Reply | None:
     kwargs = dict(effort=effort, max_output_tokens=int(self.cfg.max_output_tokens),
@@ -112,8 +117,12 @@ class Agent:
         return None
     return None
 
-  async def _execute(self, reply: Reply, deadline: float, tool_deadline: float) -> None:
+  async def _execute(self, reply: Reply, deadline: float, tool_deadline: float) -> bool:
+    """Runs the batch; returns True when the repeated-error breaker says to end the run."""
     images: list[bytes] = []
+    nudge = ""
+    stop = False
+    limit = int(getattr(self.cfg, "error_breaker", 0) or 0)
     for call in reply.tool_calls:
       try:
         seconds = tool_deadline - time.monotonic()
@@ -130,12 +139,29 @@ class Agent:
       text = f"{result.text}\n[time left: {_minutes(deadline)}m]"
       self.history.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": text})
       images.extend((result.images or [])[:MAX_BATCH_IMAGES - len(images)])
+      if limit > 0:
+        if result.text.startswith("error:"):
+          key = (call.name, result.text[:80])
+          self._err_count = self._err_count + 1 if key == self._err_key else 1
+          self._err_key = key
+          if self._err_count == limit:
+            nudge = (f"The same error has occurred {limit} times: {result.text[:200]}. Stop retrying this call; "
+                     "change the approach (different tool, smaller step, or read the error source).")
+          if self._err_count >= 2 * limit:
+            stop = True
+        else:
+          self._err_key, self._err_count = None, 0
     if images and getattr(self.cfg, "vision_ok", True):
       parts: list[dict[str, Any]] = [{"type": "text", "text": f"{len(images)} image(s) from the tool calls above:"}]
       for png in images:
         parts.append({"type": "image_url", "image_url": {
             "url": "data:image/png;base64," + base64.b64encode(png).decode()}})
       self.history.append({"role": "user", "content": parts})
+    if nudge:
+      self.history.append({"role": "user", "content": nudge})
+    if stop:
+      await self.session.log(f"repeated identical tool error x{self._err_count}; ending the run")
+    return stop
 
 
 def _minutes(deadline: float) -> int:

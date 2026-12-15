@@ -83,6 +83,8 @@ class Config:
   recon_timeout_sec: int = 900  # rev: recon now includes the mirror (<= 400 MB) and the document graph
   docgraph: bool = True  # STAMP_DOCGRAPH=0 disables the document graph (ablation E2b)
   docgraph_timeout_sec: int = 240  # time-box for building the graph over the mirror
+  error_breaker: int = 3  # STAMP_ERROR_BREAKER: nudge after N identical tool errors, end the run at 2N (0 = off)
+  register_ids: bool = True  # STAMP_REGISTER_IDS=0 disables the register-ID completeness check (plan 07 T1)
   hooks: dict = dataclasses.field(default_factory=dict)  # tool hooks (ledger/note), not from env
 
   def __post_init__(self) -> None:

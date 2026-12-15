@@ -7,6 +7,13 @@ gate, fresh-context LLM verifier, and the Finalize fixups.
   tested and listed in the task container, `.py` is byte-compiled there, and
   `.xlsx/.docx/.ifc/.pdf/.dxf/.md/.csv/.json/.txt` are pulled harness-side and
   checked with `toolkit.engcalc.selfcheck.check`. Never raises.
+- **[plan 07 T1]** register-ID completeness: when `required_ids` (from recon) or
+  hard ledger rows are given, every register-like table among the deliverables
+  (csv/xlsx/md/docx, also inside a zip) is read harness-side; an ID the task
+  enumerates whose family (letter prefix and digit count) the register lists but
+  which is absent, or a hard ledger row missing from a ledger export
+  (`Register.from_ledger` headers), turns the item `incomplete` with
+  `missing IDs: ...` (at most `MAX_MISSING` listed). Knob `STAMP_REGISTER_IDS`.
 - `snapshot(session, roots)` / `world_acceptance(session, briefing, before)`:
   one `find -printf` over the deliverable roots; passes when a file under a root
   changed (or an MCP write happened) and `session.final_message` is non-empty
@@ -39,6 +46,12 @@ READ_LIMIT = 10_000_000  # one `read_file` returns at most this many bytes
 MAX_CHANGED = 50
 CONTAINER_EXT = {".zip", ".py"}
 PULL_EXT = {".xlsx", ".docx", ".ifc", ".pdf", ".dxf", ".md", ".csv", ".json", ".txt"}
+TABLE_EXT = {".xlsx", ".csv", ".md", ".docx"}
+MAX_MISSING = 30
+MAX_ZIP_TABLES = 30
+REGISTER_NAME = re.compile(
+    r"register|requirement|criteri|checklist|comment|rfi|disposition|response|matrix|log\b|log[_.\-]|tracker|compliance",
+    re.I)
 
 ZIP_CHECK = ("python3 -c \"import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip()); "
              "print('\\n'.join(z.namelist()))\" {path}")
@@ -99,8 +112,13 @@ class Gaps:
 # --- deterministic acceptance ----------------------------------------------------------------------
 
 
-async def acceptance(session: Any, ws: Any, deliverables: list[str], cfg: Any = None) -> Report:
-  """Checks every listed path literally; never raises (failures become `error:` details)."""
+async def acceptance(session: Any, ws: Any, deliverables: list[str], cfg: Any = None,
+                     required_ids: Any = (), ledger: Any = None) -> Report:
+  """Checks every listed path literally; never raises (failures become `error:` details).
+
+  `required_ids` (recon's `briefing.required_ids`) and `ledger` drive the register-ID check
+  (module docstring); it is skipped when `cfg.register_ids` is off.
+  """
   paths = list(deliverables)
   if not paths:
     return Report(True, [])
@@ -124,6 +142,13 @@ async def acceptance(session: Any, ws: Any, deliverables: list[str], cfg: Any = 
     except Exception as exc:  # pylint: disable=broad-except
       status, detail = "error", f"error: {type(exc).__name__}: {str(exc)[:200]}"
     items.append((path, status, detail))
+  if getattr(cfg, "register_ids", True) and (list(required_ids or ()) or _hard_ids(ledger)):
+    try:
+      await _register_gate(session, ws, paths, probes, items, workdir, list(required_ids or ()), ledger)
+    except taskbridge.Cancelled:
+      raise
+    except Exception:  # pylint: disable=broad-except
+      pass  # the register check is advisory; a reader failure never fails the gate
   return Report(all(s == "ok" for _, s, _ in items), items, members)
 
 
@@ -186,31 +211,168 @@ async def _check_py(session, full) -> tuple[str, str]:
   return "ok", "compiles"
 
 
-async def _check_pulled(session, ws, full, ext, size) -> tuple[str, str]:
-  from toolkit.engcalc import selfcheck  # local: heavy optional imports stay out of module load
-
-  local = None
-  if ws is not None and hasattr(ws, "pull") and hasattr(ws, "local"):
+async def _local_copy(session, ws, full, ext, size, tmp, pull=True) -> str | None:
+  """A harness-side copy of `full`: the mirror (pulled first unless `pull=False`), else `read_file`
+  into `tmp`; None when the file is over `READ_LIMIT` and no mirror copy exists."""
+  if ws is not None and hasattr(ws, "local") and (hasattr(ws, "pull") or not pull):
     try:
-      note = await ws.pull(full)
-      if not str(note).startswith("error:"):
-        local = ws.local(full)
+      note = await ws.pull(full) if pull else ""
+      local = ws.local(full) if not str(note).startswith("error:") else None
+      if local and os.path.isfile(local):
+        return local
     except taskbridge.Cancelled:
       raise
     except Exception:  # pylint: disable=broad-except
-      local = None
-  if local and os.path.isfile(local):
-    ok, detail = selfcheck.check(local)
-    return ("ok", detail) if ok else ("error", f"error: {detail}")
+      pass
   if size > READ_LIMIT:
-    return "ok", f"{size} bytes (too large for a harness-side check)"
+    return None
   data = await session.read_file(full)
+  copy = os.path.join(tmp, f"deliverable{len(os.listdir(tmp))}{ext}")
+  with open(copy, "wb") as fh:
+    fh.write(data)
+  return copy
+
+
+async def _check_pulled(session, ws, full, ext, size) -> tuple[str, str]:
+  from toolkit.engcalc import selfcheck  # local: heavy optional imports stay out of module load
+
   with tempfile.TemporaryDirectory(prefix="stamp-accept-") as tmp:
-    copy = os.path.join(tmp, "deliverable" + ext)
-    with open(copy, "wb") as fh:
-      fh.write(data)
-    ok, detail = selfcheck.check(copy)
+    local = await _local_copy(session, ws, full, ext, size, tmp)
+    if local is None:
+      return "ok", f"{size} bytes (too large for a harness-side check)"
+    ok, detail = selfcheck.check(local)
   return ("ok", detail) if ok else ("error", f"error: {detail}")
+
+
+# --- register-ID completeness (plan 07 Task 1) ----------------------------------------------------
+
+
+def _hard_ids(ledger: Any) -> list[str]:
+  rows = getattr(ledger, "rows", None) or []
+  out = []
+  for r in rows:
+    get = r.get if hasattr(r, "get") else (lambda k, _r=r: getattr(_r, k, None))
+    if get("hard") and str(get("id") or "").strip():
+      out.append(str(get("id")).strip())
+  return out
+
+
+def _md_tables(text: str) -> list[list[list[str]]]:
+  tables: list[list[list[str]]] = []
+  cur: list[list[str]] = []
+  for line in text.splitlines():
+    if line.strip().startswith("|"):
+      cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+      if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+        cur.append([c.replace("\\|", "|") for c in cells])
+    elif cur:
+      tables.append(cur)
+      cur = []
+  if cur:
+    tables.append(cur)
+  return tables
+
+
+def _tables(local: str, ext: str) -> list[list[list[Any]]]:
+  """Tables of a harness-side file: the recon readers for csv/xlsx/docx, `|` tables for markdown."""
+  from stamp import recon  # local: recon imports the model client
+
+  if ext == ".md":
+    with open(local, encoding="utf-8", errors="replace") as fh:
+      return _md_tables(fh.read(READ_LIMIT))
+  return recon._read_rows(local)  # pylint: disable=protected-access
+
+
+def _header_row(table: list[list[Any]]) -> list[str]:
+  for row in table:
+    cells = ["" if c is None else str(c).strip() for c in (row or [])]
+    if any(cells):
+      return cells
+  return []
+
+
+def _is_ledger_export(header: list[str]) -> bool:
+  from toolkit.engcalc.register import HEADERS
+
+  want = [h.lower() for h in HEADERS[:3]]
+  return [h.lower() for h in header[:3]] == want
+
+
+def _register_like(name: str, table: list[list[Any]]) -> bool:
+  from stamp import recon
+
+  header = _header_row(table)
+  return (bool(REGISTER_NAME.search(posixpath.basename(name))) or _is_ledger_export(header)
+          or any(recon._ID_HEADER.search(c) for c in header if c))  # pylint: disable=protected-access
+
+
+async def _register_ids(session: Any, ws: Any, path: str, full: str = "", size: int = 0,
+                        tmp: str = "", pulled: bool = True) -> list[tuple[str, list[list[Any]]]]:
+  """`(name, table)` for each register-like table of a deliverable (a file, or the members of a zip)."""
+  ext = posixpath.splitext(path)[1].lower()
+  if ext not in TABLE_EXT and ext != ".zip":
+    return []
+  local = await _local_copy(session, ws, full or path, ext, size, tmp, pull=not pulled)
+  if local is None:
+    return []
+  found: list[tuple[str, list[list[Any]]]] = []
+  if ext == ".zip":
+    import zipfile  # pylint: disable=import-outside-toplevel
+
+    with zipfile.ZipFile(local) as z:
+      members = [i for i in z.infolist() if posixpath.splitext(i.filename)[1].lower() in TABLE_EXT
+                 and not i.is_dir() and i.file_size <= READ_LIMIT][:MAX_ZIP_TABLES]
+      for n, info in enumerate(members):
+        mext = posixpath.splitext(info.filename)[1].lower()
+        copy = os.path.join(tmp, f"member{n}{mext}")
+        with open(copy, "wb") as fh:
+          fh.write(z.read(info))
+        try:
+          found += [(info.filename, t) for t in _tables(copy, mext) if _register_like(info.filename, t)]
+        except Exception:  # pylint: disable=broad-except
+          continue
+    return found
+  return [(path, t) for t in _tables(local, ext) if _register_like(path, t)]
+
+
+async def _register_gate(session, ws, paths, probes, items, workdir, required, ledger) -> None:
+  """Turns `ok` register deliverables `incomplete` when enumerated IDs or hard ledger rows are missing."""
+  from stamp import recon
+
+  per_item: dict[int, list[tuple[str, list[list[Any]]]]] = {}
+  with tempfile.TemporaryDirectory(prefix="stamp-register-") as tmp:
+    for n, path in enumerate(paths):
+      if items[n][1] != "ok" or probes.get(n, ("", 0))[0] != "file":
+        continue
+      ext = posixpath.splitext(path)[1].lower()
+      tables = await _register_ids(session, ws, path, _abs(path, workdir), probes[n][1], tmp,
+                                   pulled=ext in PULL_EXT)
+      if tables:
+        per_item[n] = tables
+  if not per_item:
+    return
+  written: set[str] = set()  # every ID-shaped token in any register (presence is lenient)
+  for tables in per_item.values():
+    for _, table in tables:
+      for row in table:
+        for cell in row or ():
+          written |= {recon.normalize_id(t) for t in recon.ID_RE.findall("" if cell is None else str(cell))}
+  hard = _hard_ids(ledger)
+  for n, tables in per_item.items():
+    families: set[str] = set()
+    missing: list[str] = []
+    for _, table in tables:
+      families |= {recon.id_family(t) for t in recon._table_ids(table)}  # pylint: disable=protected-access
+      if hard and _is_ledger_export(_header_row(table)):
+        keys = {str(r[0] if r else "").strip().upper() for r in table[1:] if r}
+        missing += [h for h in hard if h.upper() not in keys]
+    families.discard("")
+    missing += [r for r in required if recon.id_family(r) in families and recon.normalize_id(r) not in written]
+    missing = list(dict.fromkeys(missing))
+    if missing:
+      shown = ", ".join(missing[:MAX_MISSING]) + (f" (+{len(missing) - MAX_MISSING} more)"
+                                                   if len(missing) > MAX_MISSING else "")
+      items[n] = (items[n][0], "incomplete", f"missing IDs: {shown}")
 
 
 # --- world mode ------------------------------------------------------------------------------------

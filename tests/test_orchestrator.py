@@ -567,3 +567,82 @@ async def test_world_kind_uses_world_acceptance(tmp_path):
   assert calls["accept"] == []  # the file gate is never used for a world task
   assert state.acceptance.ok is True and state.verify_passed is True
   assert "/app/output/" in session.final_message and "1 changed file" in session.final_message
+
+
+# --- plan 07 Task 1: an incomplete register sends the builder back once ---------------------------
+
+
+async def test_incomplete_register_rejects_done_once_and_passes_required_ids(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path,
+      [{"text": "plan"}, {"text": "All done."}, {"text": "Added the rows; done."}, {"text": "Still done."}],
+  )
+  seen = []
+
+  async def recon(sess, task):
+    b = Briefing(DELIVERABLES)
+    b.required_ids = ["C-01", "C-02"]
+    return b
+
+  async def acceptance(sess, ws, deliverables, cfg=None, required_ids=(), ledger=None):
+    seen.append((list(required_ids), ledger is not None))
+    items = [(p, "incomplete" if p.endswith(".xlsx") else "ok", "missing IDs: C-02" if p.endswith(".xlsx") else "")
+             for p in deliverables]
+    return SimpleNamespace(ok=False, items=items)
+
+  kw.update(recon=recon, acceptance=acceptance)
+  state = await orchestrator.run(session, **kw)
+  assert seen and all(ids == ["C-01", "C-02"] and has_ledger for ids, has_ledger in seen)
+  build = phase_calls(llm, "build")
+  rejection = user_texts(build[1]["messages"])[-1]
+  assert "/app/output/calc.xlsx" in rejection and "missing IDs: C-02" in rejection
+  assert "/app/output/memo.md" not in rejection
+  assert state.done_rejections == 1  # sent back once, not up to max_done_rejections
+  assert "incomplete" in session.final_message
+
+
+# --- plan 07 Task 6: PASS goes stale when finalize fixups change a deliverable ----------------------
+
+
+class Hashing(Recording):
+  """Answers the deliverable hash exec with a digest per path that changes when `version` does."""
+
+  version = 0
+
+  async def exec(self, command, timeout_sec=120):
+    self.execs.append(command)
+    if "__STAMP_HASH__" in command:
+      lines = []
+      for n, p in enumerate(DELIVERABLES):
+        lines += [f"@@{n}", f"{'ab' * 32 if 'calc' not in p else str(self.version) * 64}  {p}", "10"]
+      return {"exit_code": 0, "output": "\n".join(lines)}
+    return {"exit_code": 0, "output": ""}
+
+
+async def _stale_run(tmp_path, monkeypatch, change: bool):
+  session = Hashing(instruction=INSTRUCTION, workdir="/app", time_left=TOTAL)
+
+  async def fixups(sess, ws, deliverables, cfg=None):
+    if change:
+      sess.version += 1
+    return ["rebuilt calc.xlsx"] if change else []
+
+  from stamp import verify
+
+  monkeypatch.setattr(verify, "finalize", fixups)
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}], session=session)
+  return session, await orchestrator.run(session, **kw)
+
+
+async def test_pass_dropped_when_finalize_changes_a_deliverable(tmp_path, monkeypatch):
+  session, state = await _stale_run(tmp_path, monkeypatch, change=True)
+  assert state.verify_passed is None
+  assert "PASS" not in session.final_message
+  assert "deliverables changed after verification (finalize fixups): /app/output/calc.xlsx" in session.final_message
+  assert sum("__STAMP_HASH__" in c for c in session.execs) == 2  # one at verify, one after the fixups
+
+
+async def test_pass_kept_when_finalize_changes_nothing(tmp_path, monkeypatch):
+  session, state = await _stale_run(tmp_path, monkeypatch, change=False)
+  assert state.verify_passed is True and "Independent verification: PASS." in session.final_message
+  assert "changed after verification" not in session.final_message

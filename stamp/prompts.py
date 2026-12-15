@@ -51,7 +51,8 @@ PLANNER = """## Task instruction
 ## Your job now: plan, do not build
 You are the planner. Read the instruction and the source documents (read_file, view_image, mcp_find). Then:
 1. Record each requirement with `ledger(action="add", ...)` when the ledger tool is available. Use `id` (R1, R2, ...), `requirement` (with number and unit), `source` (object with file, page and clause), `hard` (true for pass/fail constraints) and `check` (object with mode "python" or "manual"). For a Python check, set `check.code` to a short harness-side snippet that recomputes the check from the deliverable or inputs and prints `RESULT: met` or `RESULT: violated`. Status starts open.
-2. Reply (no tool call) with `plan.md`: the engineering approach, the code clauses and quantities to compute, which playbook(s) apply, the exact deliverable paths and formats, the order of work, and the checks the verifier should run.
+2. Source precedence when documents conflict: AHJ/authority letter > addendum/bulletin > RFI response > field directive > issued-for-construction set > bid set > permit set > preliminary. Within one class the latest date or revision wins. Same date with different values: record both, mark the row `open` with the conflict in its evidence, and state the assumption in the final message.
+3. Reply (no tool call) with `plan.md`: the engineering approach, the code clauses and quantities to compute, which playbook(s) apply, the exact deliverable paths and formats, the order of work, and the checks the verifier should run.
 
 Deliverables (exact paths):
 {deliverables}
@@ -104,7 +105,8 @@ Check, in this order, quoting file + page/line/cell for each finding:
 (b) code clause correctness: the clause cited is the one that governs, and its values are read correctly;
 (c) units and unit conversions, including inside spreadsheet formulas;
 (d) scope: nothing outside the requested deliverables was changed, nothing unrequested was added;
-(e) completeness: each item of the instruction's deliverable list exists at the exact path, opens, and contains what was asked (sheets, sections, members, columns).
+(e) completeness: each item of the instruction's deliverable list exists at the exact path, opens, and contains what was asked (sheets, sections, members, columns). A deliverable listed with status `incomplete` (for example a register missing required IDs) is a hard gap.
+(f) masked failure: Where a shortcut and a full method exist (e.g. recompression-only vs full consolidation settlement, VD without lug or termination limits, flexure without deflection), compute both; if the verdicts differ, the full method governs and a pass that relies on the shortcut is a gap.
 Reply without a tool call. If everything holds, reply with exactly `PASS` on the first line followed by one line of evidence per hard constraint. Otherwise reply with `GAPS` on the first line, then a numbered list; each gap names the file (and line/cell/page), what is wrong, and what would fix it. Order by severity: hard-constraint violations first.
 """
 
@@ -113,9 +115,9 @@ SKELETON_DIRECTIVE = """[harness directive] A quarter of the time has passed and
 Stop all other work now. Create each deliverable at its exact path with the required structure and placeholder content (and `push` it if it lives in the mirror), confirm with `bash` that each file exists and is non-empty, then continue the build. Do not reply with a summary until this is done.
 """
 
-NOT_DONE = """[harness] Not finished: these deliverables are missing or empty in the task container:
+NOT_DONE = """[harness] Not finished: these deliverables are missing, empty or incomplete in the task container:
 {missing}
-Create or push them at exactly those paths, confirm they exist with `bash`, then continue. Reply with your summary only after every deliverable exists.
+Create or push them at exactly those paths; for a register with missing IDs, add one row per missing ID (with status and evidence) rather than dropping it. Confirm with `bash`, then continue. Reply with your summary only after every deliverable exists and is complete.
 """
 
 FIX_ROUND = """[harness] An independent verification found these gaps (fix round {round} of {max_rounds}):

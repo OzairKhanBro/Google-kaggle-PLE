@@ -54,4 +54,12 @@ for c in baseline recon docgraph ledger verify full; do
 done
 ```
 
+The compaction ablation queues next to these: `configs/compact-150k.env` (full plus `STAMP_COMPACT_AT_TOKENS=150000`), same tasks, model and judge:
+
+```sh
+.venv/bin/python tools/ablate.py --config compact-150k --tasks "$TASKS" --model <model> [--model-base-url <url>]
+```
+
+Compare any two runs with `python -m tools.compare runs/<run_a> runs/<run_b> --model <model>` (paired bootstrap CI, honest denominator; refuses a judge mismatch). Keep the default compaction threshold unless compact-150k is no worse on score and cheaper.
+
 D3 then reruns `full-effort-high` and `full-no-vision` on the same tasks. Compare the summary's measured `n` and `unmeas` columns before quoting any mean.

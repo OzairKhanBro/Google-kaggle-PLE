@@ -12,6 +12,10 @@ mirror, the toolkit injection and the vision probe concurrently
 document graph (`stamp.docgraph`) over the mirror when `cfg.docgraph` is on;
 the briefing carries `workspace`, `site_dir` and `docgraph_index`.
 
+**[plan 07 T1]** `required_ids(instruction, requirement_files(mirror))` fills
+`briefing.required_ids`: IDs at list-item/table-row heads of the instruction and
+in the first/id columns of requirement-like input files (`STAMP_REGISTER_IDS`).
+
 `Briefing.markdown()` is the compact (<= ~3,000 chars) summary that the
 planner, builder and verifier prompts embed, plus the <= 4,000-char document
 graph index when one was built.
@@ -43,6 +47,7 @@ MAX_MCP_TOOLS = 40
 MARKDOWN_CHARS = 3000
 CONCURRENCY = 6  # [rev] in-flight protocol limit is 8; recon branches share this semaphore
 DOCGRAPH_INDEX_CHARS = 4000
+REQUIRED_MD_CHARS = 400
 # packages worth naming in the briefing; everything else is counted
 RELEVANT = frozenset(
     "numpy scipy pandas shapely openpyxl xlsxwriter ezdxf ifcopenshell pypdf pdfplumber pymupdf "
@@ -79,6 +84,9 @@ class Briefing:
   site_dir: str = ""
   docgraph_index: str = ""
   arch: str = ""  # [rev2] `uname -m` normalised (x86_64 | aarch64); picks the injected native binaries
+  # [plan 07 T1] IDs the task enumerates (instruction lists/tables, requirement-like input files);
+  # `verify.acceptance` checks register deliverables against them
+  required_ids: list[str] = dataclasses.field(default_factory=list)
 
   @property
   def python_tag(self) -> str:
@@ -97,10 +105,20 @@ class Briefing:
 
   def _deliverables_md(self) -> str:
     head = f"## Task kind: {self.kind}" + (f"; discipline hint: {self.discipline_hint}" if self.discipline_hint else "")
+    head += self._required_md()
     if not self.deliverables:
       return head + "\n## Deliverables\n(none parsed from the instruction; derive them from the task text)"
     return head + "\n## Deliverables (paths verbatim from the instruction)\n" + "\n".join(
         f"- {p}" for p in self.deliverables)
+
+  def _required_md(self) -> str:
+    if not self.required_ids:
+      return ""
+    listed = ", ".join(self.required_ids)
+    if len(listed) > REQUIRED_MD_CHARS:
+      listed = listed[:REQUIRED_MD_CHARS].rsplit(", ", 1)[0] + " ..."
+    return (f"\n## Enumerated IDs ({len(self.required_ids)}; a register that lists IDs of one of these families "
+            f"must carry every ID of that family)\n{listed}")
 
   def _python_md(self) -> str:
     if not self.python:
@@ -477,6 +495,18 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
       f"vision={briefing.vision_ok}, kind={briefing.kind}, discipline={briefing.discipline_hint or '-'}, "
       f"mirrored={bool(briefing.workspace)}, site={briefing.site_dir or 'none'}"
   )
+  if getattr(cfg, "register_ids", True):
+    try:
+      files = (await asyncio.to_thread(requirement_files, briefing.workspace.root)
+               if briefing.workspace is not None else [])
+      briefing.required_ids = required_ids(instruction, files)
+      if briefing.required_ids or files:
+        await session.log(f"recon: {len(briefing.required_ids)} required IDs from the instruction and "
+                          f"{len(files)} requirement-like file(s): {', '.join(briefing.required_ids[:20])}")
+    except (taskbridge.Cancelled, asyncio.CancelledError):
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      await session.log(f"recon: required-ID extraction failed: {type(exc).__name__}: {str(exc)[:300]}")
   if briefing.workspace is not None and getattr(cfg, "docgraph", True):
     briefing.docgraph_index = await bounded("docgraph", probe_docgraph(briefing.workspace, cfg), "")
   return briefing
@@ -506,3 +536,231 @@ async def probe_docgraph(ws: Any, cfg: Any = None) -> str:
       f"-> {os.path.join(out_dir, 'docgraph.json')}"
   )
   return graph.index_markdown(DOCGRAPH_INDEX_CHARS)
+
+
+# --- required IDs (plan 07 Task 1) ---------------------------------------------------------
+
+ID_PATTERN = r"[A-Z]{1,4}-?\d{1,3}(?:\.\d{1,2})?[a-z]?"
+ID_RE = re.compile(rf"\b{ID_PATTERN}\b")
+_ID_FULL = re.compile(r"([A-Za-z]{1,4})-?(\d{1,3})((?:\.\d{1,2})?[a-zA-Z]?)")
+_ID_END = r"(?![\w\-.]\w)"  # "C-01:" / "C-01 " / "C-01." end the token; "ASCE7-16" does not
+REQUIREMENT_NAME = re.compile(r"requirement|criteri|checklist|register|comment|rfi", re.I)
+_NOTE_HEADER = re.compile(r"^\s*(?:comments?|remarks?|notes?)\s*$", re.I)  # a notes column is not a register
+# an ID column: `id`, `comment_id`, `RFI No.`, `item number`; not `reference` (it holds sheet/clause citations)
+_ID_HEADER = re.compile(r"^\s*(?:id|no\.?|number|#)\s*$|\bid\b|_id\b|\bno\.?\s*$|\bnumber\s*$", re.I)
+_ITEM_HEAD = re.compile(rf"^\s*(?:[-*+\u2022]|\d{{1,3}}[.)]|\(?[a-zA-Z]\))\s+[*_`\[(]*({ID_PATTERN}){_ID_END}")
+_ROW_HEAD = re.compile(rf"^\s*\|\s*[*_`]*({ID_PATTERN})[*_`]*\s*\|")
+_LINE_HEAD = re.compile(rf"^\s*[*_`]*({ID_PATTERN}){_ID_END}")
+REQ_FILE_EXT = (".csv", ".xlsx", ".md", ".txt", ".docx")
+MAX_REQ_FILES = 40
+MAX_REQ_FILE_BYTES = 5 * 2**20
+MAX_SCAN_FILES = 400  # csv/xlsx files whose header row is read to find requirement-like tables
+MAX_ROWS = 5000
+MAX_REQUIRED = 500
+
+
+def normalize_id(token: str) -> str:
+  """Comparison key for an ID: `c-01`, `C1` and `C-1` are the same row; other text is upper-cased."""
+  tok = str(token or "").strip().strip("*_`[]()")
+  m = _ID_FULL.fullmatch(tok)
+  if m:
+    return f"{m.group(1).upper()}-{int(m.group(2))}{m.group(3).lower()}"
+  return tok.upper()
+
+
+def id_family(token: str) -> str:
+  """The family of an ID: its letter prefix plus whether it has three digits (`C-1`, `C-01`, `C-29` ->
+  `C/12`; sheet `S-201` and `RFI-031` -> `S/3`, `RFI/3`), so drawing sheets and panel marks such as
+  `S-01` never share a family; "" when `token` is not ID-shaped."""
+  m = _ID_FULL.fullmatch(str(token or "").strip().strip("*_`"))
+  return f"{m.group(1).upper()}/{'3' if len(m.group(2)) == 3 else '12'}" if m else ""
+
+
+def _is_id(cell: Any) -> str:
+  text = str(cell if cell is not None else "").strip().strip("*_`")
+  return text if re.fullmatch(ID_PATTERN, text) else ""
+
+
+def _instruction_ids(text: str) -> list[str]:
+  """IDs at the head of a list item or in the first cell of a table row; code clauses never count."""
+  from toolkit.engcalc import docgraph_extract as dx  # pylint: disable=import-outside-toplevel
+
+  out: list[str] = []
+  for line in (text or "").splitlines():
+    m = _ITEM_HEAD.match(line) or _ROW_HEAD.match(line)
+    if not m:
+      continue
+    s, e = m.span(1)
+    if any(r.kind in ("clause", "csi") and r.start < e and s < r.end for r in dx.extract_refs(line)):
+      continue
+    out.append(m.group(1))
+  return out
+
+
+def _text_ids(text: str) -> list[str]:
+  """IDs at the head of a list item, a table row or a line of a requirement-like text file."""
+  out: list[str] = []
+  for line in (text or "").splitlines():
+    m = _ITEM_HEAD.match(line) or _ROW_HEAD.match(line) or _LINE_HEAD.match(line)
+    if m:
+      out.append(m.group(1))
+  return out
+
+
+def _table_ids(rows: Any) -> list[str]:
+  """IDs in the first column and every id-named column of a table (first non-empty row = header)."""
+  out: list[str] = []
+  cols: set[int] = {0}
+  header_seen = False
+  for n, row in enumerate(rows):
+    if n >= MAX_ROWS:
+      break
+    cells = ["" if c is None else str(c) for c in (row or [])]
+    if not any(c.strip() for c in cells):
+      continue
+    if not header_seen:
+      header_seen = True
+      if not _is_id(cells[0]):
+        cols |= {i for i, c in enumerate(cells) if _ID_HEADER.search(c)}
+        continue
+    for i in sorted(cols):
+      if i < len(cells) and _is_id(cells[i]):
+        out.append(_is_id(cells[i]))
+  return out
+
+
+def _read_rows(path: str) -> list[list[list[Any]]]:
+  """Tables of a csv/xlsx/docx file (one list of rows per sheet/table); [] for other files."""
+  ext = posixpath.splitext(path)[1].lower()
+  if ext == ".csv":
+    import csv  # pylint: disable=import-outside-toplevel
+
+    with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+      return [[row for _, row in zip(range(MAX_ROWS + 1), csv.reader(fh))]]
+  if ext == ".xlsx":
+    import openpyxl  # pylint: disable=import-outside-toplevel
+
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+      return [[list(r) for _, r in zip(range(MAX_ROWS + 1), ws.iter_rows(values_only=True))] for ws in wb.worksheets]
+    finally:
+      wb.close()
+  if ext == ".docx":
+    import docx  # pylint: disable=import-outside-toplevel
+
+    doc = docx.Document(path)
+    return [[[c.text for c in r.cells] for r in t.rows] for t in doc.tables]
+  return []
+
+
+def _header(path: str) -> list[str]:
+  try:
+    for table in _read_rows_head(path):
+      for row in table:
+        cells = [str(c) for c in row if c is not None and str(c).strip()]
+        if cells:
+          return cells
+  except Exception:  # pylint: disable=broad-except
+    return []
+  return []
+
+
+def _read_rows_head(path: str) -> list[list[list[Any]]]:
+  ext = posixpath.splitext(path)[1].lower()
+  if ext == ".csv":
+    import csv  # pylint: disable=import-outside-toplevel
+
+    with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+      return [[row for _, row in zip(range(3), csv.reader(fh))]]
+  if ext == ".xlsx":
+    import openpyxl  # pylint: disable=import-outside-toplevel
+
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+      return [[list(r) for _, r in zip(range(3), ws.iter_rows(values_only=True))] for ws in wb.worksheets]
+    finally:
+      wb.close()
+  return []
+
+
+def requirement_files(root: str) -> list[tuple[str, str]]:
+  """`(rel, local)` for requirement/criteria/checklist/register/comment/RFI files in the mirror at `root`.
+
+  A file qualifies by its name, or (csv/xlsx) by a header cell such as `requirement` or `comment_id`
+  (a bare `comments`/`remarks` notes column does not count). Templates are skipped: their rows are
+  examples, not the task's IDs. Sorted by path, at most `MAX_REQ_FILES`.
+  """
+  found: list[tuple[str, str]] = []
+  scanned = 0
+  if not root or not os.path.isdir(root):
+    return found
+  for dirpath, dirnames, filenames in os.walk(root):
+    dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDE_DIRS and not paths.deny(d))
+    for name in sorted(filenames):
+      ext = posixpath.splitext(name)[1].lower()
+      if ext not in REQ_FILE_EXT or "template" in name.lower() or "template" in dirpath[len(root):].lower():
+        continue
+      local = os.path.join(dirpath, name)
+      rel = os.path.relpath(local, root).replace(os.sep, "/")
+      if paths.deny(rel):
+        continue
+      try:
+        if os.path.getsize(local) > MAX_REQ_FILE_BYTES:
+          continue
+      except OSError:
+        continue
+      named = bool(REQUIREMENT_NAME.search(name))
+      if not named and ext in (".csv", ".xlsx") and scanned < MAX_SCAN_FILES:
+        scanned += 1
+        named = any(REQUIREMENT_NAME.search(c) and not _NOTE_HEADER.match(c) for c in _header(local))
+      if named:
+        found.append((rel, local))
+  found.sort()
+  return found[:MAX_REQ_FILES]
+
+
+def file_ids(local: str) -> list[str]:
+  """IDs a requirement-like file enumerates (first/id columns of its tables, list/row/line heads of text)."""
+  ext = posixpath.splitext(local)[1].lower()
+  out: list[str] = []
+  if ext in (".csv", ".xlsx", ".docx"):
+    for table in _read_rows(local):
+      out.extend(_table_ids(table))
+  text = ""
+  if ext in (".md", ".txt"):
+    with open(local, encoding="utf-8", errors="replace") as fh:
+      text = fh.read(MAX_REQ_FILE_BYTES)
+  elif ext == ".docx":
+    import docx  # pylint: disable=import-outside-toplevel
+
+    text = "\n".join(p.text for p in docx.Document(local).paragraphs)
+  heads = _text_ids(text)
+  # a lone line-head ID is a title ("RFI-031 Response ..."), not an enumeration: keep a family only
+  # when the text lists at least two distinct IDs of it
+  counts: dict[str, set[str]] = {}
+  for tok in heads:
+    counts.setdefault(id_family(tok), set()).add(normalize_id(tok))
+  out.extend(tok for tok in heads if len(counts[id_family(tok)]) >= 2)
+  return out
+
+
+def required_ids(instruction: str, files: Any = ()) -> list[str]:
+  """The IDs the task enumerates, in order, deduplicated by `normalize_id`.
+
+  Instruction: only IDs at the head of a list item or in the first cell of a table row (prose
+  mentions such as "see S-201" and code clauses such as `ACI318` never count). Files (from
+  `requirement_files`): first/id columns and line heads; sheet numbers count there because the
+  file itself lists them as rows.
+  """
+  ids = _instruction_ids(instruction)
+  for _, local in files or ():
+    try:
+      ids.extend(file_ids(local))
+    except Exception:  # pylint: disable=broad-except
+      continue
+  seen: dict[str, str] = {}
+  for tok in ids:
+    seen.setdefault(normalize_id(tok), tok)
+    if len(seen) >= MAX_REQUIRED:
+      break
+  return list(seen.values())

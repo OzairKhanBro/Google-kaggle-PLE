@@ -30,6 +30,7 @@ Counting devices, fixtures, panels, and equipment from drawings (receptacles, sw
 - Counting from low-resolution renders and missing small devices or confusing similar symbols (duplex vs quad, switch vs occupancy sensor).
 - Double counting devices that appear on overall and enlarged plans or on both demolition and new-work sheets.
 - Missing "TYP" multipliers and keyed-note quantities; missing devices listed only in schedules (e.g., exterior).
+- Rounding package or carton counts to nearest: always `ceil(quantity / pack_size)`, never round.
 - Counting CAD blocks on frozen/off layers or xref'd background blocks.
 - Misreading type tags (A1 vs A7), circuit numbers, or room names.
 - Unit slips: ft vs m lengths, W vs VA, scale misread (1/8" vs 1/4").

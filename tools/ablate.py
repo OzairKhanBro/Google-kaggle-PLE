@@ -187,6 +187,9 @@ def main(argv: list[str] | None = None) -> int:
         if not (target / "results.json").is_file():
           print(f"no results.json in {target}", file=sys.stderr)
           return rc or 1
+        (target / "run_meta.json").write_text(json.dumps({
+            "config": a.config, "model": a.model, "judge_model": env.get("JUDGE_MODEL", ""),
+            "tasks": a.tasks, "stamp_env": stamp_env}, indent=2), encoding="utf-8")
         rollup_rc = cost.main([str(target), "--config", a.config, "--model", a.model,
                                "--append", str(ROOT / "runs" / "ledger.csv")])
         status = status or rc or rollup_rc

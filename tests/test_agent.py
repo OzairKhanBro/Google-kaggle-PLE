@@ -181,3 +181,67 @@ async def test_ro_role_sends_only_ro_schemas(tmp_path):
   await agent.run("s", "t", role="ro", effort="low", deadline=time.monotonic() + 600)
   names = {t["function"]["name"] for t in llm.calls[0]["tools"]}
   assert "write_file" not in names and "read_file" in names
+
+
+class Flaky(Toolbox):
+  """Fails with the same error until `ok_at` calls have been made (1-based set)."""
+
+  def __init__(self, session, cfg, ok_at=()):
+    super().__init__(session, cfg)
+    self.n, self.ok_at = 0, set(ok_at)
+
+  async def call(self, name, args, deadline):
+    self.n += 1
+    return ToolResult("fine" if self.n in self.ok_at else "error: no such file x")
+
+
+def _calls(n):
+  return [{"text": "", "tool_calls": [{"name": "bash", "arguments": {"command": "ls"}}]} for _ in range(n)]
+
+
+def _breaker_msgs(history):
+  return [m for m in history.messages if m["role"] == "user" and "same error has occurred" in str(m["content"])]
+
+
+async def test_error_breaker_injects_once_at_threshold_and_stops_at_double(tmp_path):
+  session = FakeSession(workdir="/app")
+  cfg = Config()
+  agent, llm, history, _ = build(tmp_path, _calls(10) + [{"text": "never"}],
+                                 toolbox=Flaky(session, cfg), session=session)
+  await agent.run("s", "t", role="rw", effort="low", deadline=time.monotonic() + 600)
+  assert len(tool_messages(history)) == 6 and len(llm.calls) == 6
+  assert len(_breaker_msgs(history)) == 1
+  idx = history.messages.index(_breaker_msgs(history)[0])
+  assert history.messages[idx - 1]["role"] == "tool"
+  assert any("repeated identical tool error" in m for m in session.logs)
+
+
+async def test_error_breaker_reset_by_success(tmp_path):
+  session = FakeSession(workdir="/app")
+  cfg = Config()
+  agent, _, history, _ = build(tmp_path, _calls(5) + [{"text": "done"}],
+                               toolbox=Flaky(session, cfg, ok_at={3}), session=session)
+  assert await agent.run("s", "t", role="rw", effort="low", deadline=time.monotonic() + 600) == "done"
+  assert len(tool_messages(history)) == 5 and _breaker_msgs(history) == []
+
+
+async def test_error_breaker_off(tmp_path):
+  session = FakeSession(workdir="/app")
+  cfg = Config()
+  agent, _, history, _ = build(tmp_path, _calls(7) + [{"text": "done"}],
+                               toolbox=Flaky(session, cfg), session=session)
+  agent.cfg.error_breaker = 0
+  assert await agent.run("s", "t", role="rw", effort="low", deadline=time.monotonic() + 600) == "done"
+  assert len(tool_messages(history)) == 7 and _breaker_msgs(history) == []
+
+
+async def test_error_breaker_streak_resets_between_runs(tmp_path):
+  session = FakeSession(workdir="/app")
+  cfg = Config()
+  agent, llm, history, _ = build(tmp_path, _calls(6) + _calls(2) + [{"text": "done"}],
+                                 toolbox=Flaky(session, cfg), session=session)
+  await agent.run("s", "t", role="rw", effort="low", deadline=time.monotonic() + 600)
+  assert len(llm.calls) == 6  # first run stopped by the breaker
+  # a new phase must not stop on its first error because of the previous streak
+  assert await agent.run("s", "next phase", role="rw", effort="low", deadline=time.monotonic() + 600) == "done"
+  assert len(llm.calls) == 9

@@ -34,6 +34,7 @@ Spread or strip footing sizing, bearing capacity checks, immediate and consolida
 - Ignoring groundwater within the bearing zone; using moist γ where buoyant γ' applies.
 - Using factored loads for bearing and settlement (should be service loads), or service loads for concrete design.
 - Treating a clay layer as sand (or skipping the C_r branch when σ'_0 < σ'_p).
+- Masked failure: Where a shortcut and a full method exist (e.g. recompression-only vs full consolidation settlement, VD without lug or termination limits, flexure without deflection), compute both; if the verdicts differ, the full method governs and a pass that relies on the shortcut is a gap. Here: when σ'_0 + Δσ exceeds σ'_p, use the full C_r (to σ'_p) + C_c (beyond) settlement; recompression-only passes a footing that fails.
 - Taking Δσ at the footing base instead of mid-layer; forgetting the 2:1 spread.
 - Reading the wrong column mark from the schedule or the wrong boring for the footing location.
 - Unit slips: psf/ksf, kPa/MPa, in/ft in thickness; log10 vs ln.

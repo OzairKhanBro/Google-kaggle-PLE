@@ -316,3 +316,72 @@ def test_ple_instruction_lists_only_the_absolute_deliverable():
   assert "task.md" not in found
   assert "output/submission.zip" not in found
   assert found[0] == "/filesystem/x__blind/output/submission.zip"
+
+
+# --- register-ID completeness (plan 07 Task 1) -------------------------------------------
+
+
+def test_required_ids_from_list_items_and_table_first_cells():
+  text = (
+      "Respond to every review comment:\n"
+      "- C-01: clarify the footing depth\n"
+      "- **C-02** revise the anchor schedule\n"
+      "1. C-03 add the missing section cut\n\n"
+      "| ID | Requirement |\n|---|---|\n| R-1 | max drift 2% |\n| `R-2` | min cover 2 in |\n"
+  )
+  assert recon.required_ids(text) == ["C-01", "C-02", "C-03", "R-1", "R-2"]
+
+
+def test_required_ids_ignore_prose_sheets_and_clauses():
+  text = ("Revise sheets S-201 and S-202 per the review and cite NEC 310.16 and ACI318 where used.\n"
+          "- Check the framing per ASCE7-16 and TWP-09.\n"
+          "| File | Columns |\n|---|---|\n| `calc.csv` | S-301, A-12 |\n")
+  assert recon.required_ids(text) == []
+
+
+def test_required_ids_from_requirement_files(tmp_path):
+  (tmp_path / "review").mkdir()
+  (tmp_path / "review" / "requirements_matrix.csv").write_text(
+      "req_id,requirement,source\nREQ-1,drift <= H/400,ASCE 7\nREQ-2,cover >= 2 in,ACI 318\n"
+      "S-201,sheet listed as a requirement row,owner\n")
+  (tmp_path / "review" / "notes.md").write_text("- N-1 not a requirement file\n")  # name does not qualify
+  (tmp_path / "review" / "schedule.csv").write_text("item,comment_id\nX-1,C-9\n")  # header qualifies
+  (tmp_path / "templates").mkdir()
+  (tmp_path / "templates" / "constraint_register_template.csv").write_text("ID,Requirement\nEX-1,example\n")
+  import openpyxl
+
+  wb = openpyxl.Workbook()
+  wb.active.append(["RFI No.", "Question"])
+  wb.active.append(["RFI-031", "weather basis"])
+  wb.active.append([None, None])
+  wb.save(tmp_path / "review" / "rfi_log.xlsx")
+  files = recon.requirement_files(str(tmp_path))
+  names = sorted(os.path.basename(p) for _, p in files)
+  assert names == ["requirements_matrix.csv", "rfi_log.xlsx", "schedule.csv"]
+  ids = recon.required_ids("Do the work.", files)
+  assert ids == ["REQ-1", "REQ-2", "S-201", "RFI-031", "X-1", "C-9"]
+
+
+def test_normalize_id_matches_padding_and_dashes():
+  assert recon.normalize_id("c-01") == recon.normalize_id("C1") == recon.normalize_id("C-1")
+  assert recon.normalize_id("C-1.2a") != recon.normalize_id("C-1")
+
+
+async def test_probe_sets_required_ids_from_instruction_and_mirror(tmp_path):
+  class WS(_FakeWS):
+    delay = 0
+
+    async def mirror(self, max_mb):
+      os.makedirs(os.path.join(self.root, "input"), exist_ok=True)
+      with open(os.path.join(self.root, "input", "checklist.md"), "w", encoding="utf-8") as fh:
+        fh.write("# Checklist\n- CK-1 title block sealed\n- CK-2 index updated\n")
+      return True
+
+  s = _session(TREE, None)
+  s.instruction = INSTRUCTION + "\n- Q-1: answer the first question\n"
+  b = await recon.probe(s, {}, llm=None, cfg=_cfg(tmp_path, docgraph=False), workspace=WS, ship=None)
+  assert b.required_ids == ["Q-1", "CK-1", "CK-2"]
+  assert "CK-2" in b.markdown()
+  b = await recon.probe(s, {}, llm=None, cfg=_cfg(tmp_path / "off", docgraph=False, register_ids=False),
+                        workspace=WS, ship=None)
+  assert b.required_ids == []

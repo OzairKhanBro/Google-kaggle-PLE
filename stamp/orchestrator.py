@@ -56,7 +56,7 @@ from stamp.config import Config
 from stamp.context import History
 from stamp.graph import (  # noqa: F401  (GRAPH, Edge, Guard, State, graph_edges re-exported for figures/tests)
     GRAPH, MIN_VERIFY_SEC, Edge, Guard, State, _missing, g_done_rejected, g_fix, g_flips_to_builder, g_skeleton_gate,
-    graph_edges, kind_shares, next_node,
+    graph_edges, kind_shares, next_node, only_incomplete,
 )
 from stamp.ledger import Ledger
 from stamp.llm import LLM
@@ -109,6 +109,7 @@ class Run:
   gaps: list[str] = dataclasses.field(default_factory=list)
   fix_rounds: int = 0
   done_rejections: int = 0
+  incomplete_rejections: int = 0  # done rejections for missing register IDs only (plan 07 T1; at most one)
   skeleton_directive_sent: bool = False
   acceptance: Any = None
   caveats: list[str] = dataclasses.field(default_factory=list)
@@ -253,6 +254,7 @@ class Orchestrator:
     self.builder: Agent | None = None
     self.last_flips: list[str] = []
     self.pending: str | None = None  # next harness message for the builder
+    self.verified_hashes: dict[int, str] | None = None  # deliverable digests the verifier saw (plan 07 T6)
     self.nodes: dict[str, Callable[[], Any]] = {
         "recon": self._recon, "plan": self._plan, "skeleton": self._skeleton, "build": self._build,
         "recompute": self._recompute, "verify": self._verify, "fix": self._fix, "finalize": self._finalize,
@@ -452,6 +454,8 @@ class Orchestrator:
       return
     elif g_done_rejected(self.st):
       self.state.done_rejections += 1
+      if only_incomplete(self.st.acceptance):
+        self.state.incomplete_rejections += 1
       user = prompts.render(prompts.NOT_DONE, missing=prompts.bullet(_missing(self.st.acceptance)))
     elif self.pending:
       user, self.pending = self.pending, None
@@ -516,6 +520,8 @@ class Orchestrator:
     deadline = self.budget.deadline_in(self.budget.phase_len(self.st.shares["verify"]))
     agent = self._agent(self._history())
     gaps = None
+    if self.st.kind != "world":
+      self.verified_hashes = await self._hash_deliverables()
     try:
       gaps = await _call(self.verifier, agent, self.state.briefing, self.ledger, self.state.deliverables, deadline,
                          acceptance_report=self.state.acceptance)
@@ -554,7 +560,9 @@ class Orchestrator:
       return None
     if self.acceptance is not None:
       try:
-        return await self.acceptance(self.session, self.ws, deliverables)
+        return await _call(self.acceptance, self.session, self.ws, deliverables, cfg=self.cfg,
+                           required_ids=list(getattr(self.state.briefing, "required_ids", None) or ()),
+                           ledger=self.ledger if "ledger" in self.enabled else None)
       except taskbridge.Cancelled:
         raise
       except Exception as exc:  # pylint: disable=broad-except
@@ -595,6 +603,7 @@ class Orchestrator:
         raise
       except Exception as exc:  # pylint: disable=broad-except
         await self._log(f"finalize fixups failed: {type(exc).__name__}: {str(exc)[:300]}")
+      await self._stale_pass_check()
     try:
       self._refresh("finalize")  # world acceptance reads the final message: refresh before the check
       self.st.acceptance = self.state.acceptance = await self._acceptance()
@@ -607,6 +616,47 @@ class Orchestrator:
     except Exception:  # pylint: disable=broad-except
       pass
     self._refresh("finalize")
+
+  async def _hash_deliverables(self) -> dict[int, str] | None:
+    """`{index: "sha256 size"}` per deliverable from one exec (a directory: its sorted file digests);
+    None when the exec fails."""
+    from stamp.tools import sq  # local: avoids a second tools import at module level
+
+    parts = [": __STAMP_HASH__"]
+    for n, p in enumerate(self.state.deliverables):
+      q = sq(_abs(p, self.session.workdir))
+      parts.append(f"echo '@@{n}'; if [ -d {q} ]; then find {q} -type f -exec sha256sum {{}} + 2>/dev/null | sort; "
+                   f"elif [ -f {q} ]; then sha256sum {q} | cut -c1-64; stat -c %s {q} 2>/dev/null || wc -c < {q}; "
+                   f"else echo missing; fi")
+    try:
+      result = await self.session.exec("; ".join(parts), timeout_sec=120)
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      await self._log(f"deliverable hash failed: {type(exc).__name__}: {str(exc)[:200]}")
+      return None
+    out: dict[int, list[str]] = {}
+    cur: list[str] | None = None
+    for line in str(result.get("output") or "").splitlines():
+      m = re.fullmatch(r"@@(\d+)", line.strip())
+      if m:
+        cur = out.setdefault(int(m.group(1)), [])
+      elif cur is not None and line.strip():
+        cur.append(line.strip())
+    return {n: " ".join(v) for n, v in out.items()} if out else None
+
+  async def _stale_pass_check(self) -> None:
+    """Drops a PASS whose deliverables the finalize fixups changed (plan 07 T6)."""
+    if self.state.verify_passed is not True or not self.verified_hashes:
+      return
+    after = await self._hash_deliverables()
+    if after is None:
+      return
+    changed = [p for n, p in enumerate(self.state.deliverables)
+               if n in self.verified_hashes and self.verified_hashes.get(n) != after.get(n)]
+    if changed:
+      self.state.verify_passed = None
+      self.caveats.append("deliverables changed after verification (finalize fixups): " + ", ".join(changed))
 
   # --- final message ---------------------------------------------------------------------------
 
@@ -731,7 +781,8 @@ async def run(session: Any, *, recon: Any = None, acceptance: Any = None, verifi
   Args:
     session: Active `taskbridge.Session` (or a test double).
     recon: `async (session, task) -> Briefing`; default `stamp.recon.probe`.
-    acceptance: `async (session, ws, deliverables) -> Report`; default `stamp.verify.acceptance`.
+    acceptance: `async (session, ws, deliverables) -> Report`; default `stamp.verify.acceptance`
+      (also given `cfg=`, `required_ids=` and `ledger=` when its signature accepts them).
     verifier: `async (agent, briefing, ledger, deliverables, deadline) -> Gaps`; default `stamp.verify.verifier`.
     llm: Model adapter with `chat`; default `LLM(cfg, session)`.
     cfg: Config; default `Config.from_env()`.
