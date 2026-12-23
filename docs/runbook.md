@@ -31,7 +31,7 @@ Use a local judge for rubric tasks by setting `JUDGE_BASE_URL=http://localhost:1
   --model openai-compatible/gemma4:26b --model-base-url http://localhost:11434/v1
 ```
 
-Dev tasks give the agent a 6-hour timeout. STAMP scales its phase deadlines to that budget, so a full-length trial runs for hours. For local dev runs, pass `--max-total-sec 3600` to `tools/ablate.py`. It sets `STAMP_MAX_TOTAL_SEC`, which caps the STAMP budget below the task timeout. Leave it unset in the committed `submission.yaml`.
+Dev tasks give the agent a 6-hour timeout, but STAMP plans on a 1-hour soft limit and extends it once, by at most 10 minutes, when a deliverable is unfinished. `--max-total-sec N` on `tools/ablate.py` changes the soft limit for one run. Variables set in the shell win over `.env`.
 
 The inventory skips harness model calls. The upstream evaluator still requires a judge for rubric tasks. The ablation runner writes each independent repeat to its own directory under `~/.cache/plebench/stamp-experiments`, uses one attempt per task, and preserves any existing entry artifacts. Review `runs/ledger.csv` and sample trajectories before expanding the task set.
 
@@ -42,6 +42,20 @@ cd upstream/ple
 uv run python -m kit artifacts ../.. --from /absolute/path/to/selected-run
 uv run python -m kit check ../.. --cancel-test
 ```
+
+## Evaluation with the model on Colab
+
+`tools/colab_ollama_server.ipynb` serves the model from a Colab GPU; Docker, the harness and the grader run on the Mac. The notebook is generated: edit `tools/colab_server.py` or `tools/build_colab_notebook.py`, then run `python tools/build_colab_notebook.py`.
+
+1. **Before using any GPU time**, on the Mac: `.venv/bin/python tools/colab_client.py prep --tasks roof-deck-design`. It checks Docker, the tools, `HF_TOKEN`, disk space and that the tasks are already downloaded.
+2. In Colab, choose a GPU, add the secret `NGROK_AUTHTOKEN` (key icon) and *Run all*. Each step tests itself and stops with a reason. Step 3 picks the best model and the largest context that fit fully on the GPU.
+3. On the Mac, run the two commands step 4 prints: `connect` (tests a tool call through the tunnel) and `run`. `run` passes the real context size to the harness and sends no other API key to the run. Extra options go to `tools/ablate.py`, for example `--config baseline`.
+4. During the run: `tools/colab_client.py status` (add `--watch`), or `logs requests`. The notebook prints a line a minute, restarts Ollama or the tunnel when they die, and releases the GPU after 25 idle minutes.
+
+- Start with one `checks` task (`roof-deck-design`, `seismic-diaphragm-shear`, `mv-conveyance-study`, `frame-extension-method`, `heat-rejection-life-cycle-cost`): code grades these, so a small model is not also the judge. `lv-cable-sizing` uses a judge for part of its score. `--keep-judge` uses the `JUDGE_*` settings of `.env` instead of the Colab model.
+- With ngrok the address survives a tunnel restart. A Cloudflare quick tunnel gets a new address, which ends a running eval.
+- One GPU slot serves one request at a time, so use `--parallel 1` (the default) and leave `STAMP_READERS` off.
+- A run on a small Gemma model tests the harness. It does not predict the score on Neon.
 
 ## Queued experiments (not started; waiting on the user's go-ahead)
 

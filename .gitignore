@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 *.pyc
 .env
+.colab.json
 submission.yaml.ablate-bak
 toolkit/wheels/
 # Sculta (GPL-3.0) and Bob (MIT) binaries: downloaded by install.sh, never committed

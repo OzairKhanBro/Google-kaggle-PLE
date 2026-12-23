@@ -61,6 +61,36 @@ serve.py ──► taskbridge.run(solve)
 
 ### 3.1 Phase state machine (time shares of `agent_timeout_sec`, all configurable)
 
+**Rev 2026-12-24 (supersedes the numbers in the table below).** Phases are planned on a **1 h soft limit**
+(`STAMP_MAX_TOTAL_SEC=3600`; 0 restores the 6 h task timeout). Leading harnesses finish in about an hour, so
+the rest of the 6 h is a reserve, not a target.
+
+| Phase | Share of the soft hour |
+|---|---|
+| Recon | ≤ 10 min, independent probes in parallel |
+| Plan | 12% (7 min), counted from the end of Recon |
+| Skeleton by / gate | 30% / 35% |
+| Build until | 60% |
+| Verify | 10% (6 min) |
+| Fix rounds | while max(10%, measured round) + the 180 s finish margin is left |
+| Extension | once, ≤ 10 min (`STAMP_SOFT_GRACE_SEC`), only if a deliverable is missing or unfinished at the limit |
+
+- **Parallel tools:** consecutive read-only calls of one reply run together (`STAMP_PARALLEL_TOOLS=4`); a call
+  that writes or runs a script waits for those before it. `hpython` is parallel only for read-only roles.
+- **Ledger lock:** after Plan, what a hard row demands changes only with a cited `reason`; `met` needs evidence;
+  a check that crashes reopens a `met` row. The verifier sees every hard row, the builder's claims, the check
+  code and every change made after planning, and cannot edit the ledger.
+- **Gates:** `placeholder` (header-only sheets, TBD text, also inside zips) is a new acceptance status that sends
+  the builder back once. Only MCP calls that can change state count as work on a world task.
+- **Fix rounds:** deliverables are copied aside first and a file the round breaks is restored. The final message
+  keeps the full findings when a later reply only reports a change.
+- **Resilience:** model outages are waited out until the phase deadline; empty or cut-off replies are continued
+  (3 times at most); a repeated failing command trips the error breaker; `read_file` shows the container's
+  version of a file when the mirror is out of date.
+- **Cost:** past `STAMP_MAX_COST_USD=20` the builder is told to finish and no new round starts.
+- **Readers (off, `STAMP_READERS=1`):** `read_docs` answers up to 4 questions with parallel read-only agents. An
+  ablation only: multi-agent set-ups lose on sequential, tool-heavy work (arXiv 2512.08296).
+
 | Phase | Role / context | Tools | Ends when | Output |
 |---|---|---|---|---|
 | 0 Recon (≤3 min, no LLM) | — | exec/read | probe done | briefing.md: python/pip inventory, file tree by type+size, MCP catalog index, parsed deliverable paths, time budget |

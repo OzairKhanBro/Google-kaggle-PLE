@@ -15,9 +15,9 @@ A licensed engineer stamps a drawing only after checking it against the governin
 - **Verifier.** A fresh context sees only the briefing, the ledger slice and the delivered files. It returns concrete gaps. A fix round starts only if the remaining budget covers one, estimated from the previous round.
 - **Acceptance gate.** Before `done`, the harness checks deterministically that every deliverable exists, opens, and has the expected members or contents.
 
-**First trajectory: a failure in the harness, not the model.** We ran `wind-diaphragm-shear` end to end with hosted `gemma4:31b` as both agent and judge. It scored **0.0**. The infrastructure held: the egress proxy stayed up through the 48-minute trial and two fix rounds. The trajectory showed the cause:
+**First trajectory: a failure in the harness, not the model.** We ran `wind-diaphragm-shear` end to end with hosted `gemma4:31b` as both agent and judge. It scored **0.0**. The infrastructure held: the egress proxy stayed up through the 2 h 25 min trial and two fix rounds. The trajectory showed the cause:
 
-1. *Compaction thrash.* The harness looked up context windows by model name and gave every `gemma4:*` model the 32k default of a local Ollama install. Both compaction thresholds therefore sat near 16k tokens, below the system prompt plus briefing. The history was summarised after nearly every turn: 1,811 model calls for 897 agent requests. The builder read the wind-tunnel Cp table and then lost it at once. It wrote workbooks with headers only, a calculation PDF containing only a table of contents, and a register with no requirement family. The grader computed infinite cost and an absurd deflection of 146,038 in.
+1. *Compaction thrash.* The harness looked up context windows by model name and gave every `gemma4:*` model the 32k default of a local Ollama install. Both compaction thresholds therefore sat near 16k tokens, below the system prompt plus briefing. The history was summarised after about every third model call: 442 of the 1,811 calls were summaries, and they wrote 68% of all output tokens. The builder read the wind-tunnel Cp table and then lost it at once. It wrote workbooks with headers only, a calculation PDF containing only a table of contents, and a register with no requirement family. The grader computed infinite cost and an absurd deflection of 146,038 in.
 2. *The verifier worked, and it didn't help.* Both fix rounds received accurate gap lists, such as "lateral_schedule.xlsx: all worksheets empty except headers" and "constraint_register.xlsx: Register sheet is empty". Each repair started from a summary that no longer held the data it needed.
 3. *Recon listed an input as a deliverable.* The instruction said "read `task.md` there first; write your deliverable to …/output/submission.zip". The parser listed `task.md` and a relative alias of the ZIP as deliverables, so the agent wrote stray files at the workdir root.
 
@@ -49,9 +49,11 @@ The single gemma result measures the harness bug described above, not the model,
 
 ## 4. Efficiency and scaling
 
-Measured on the D1 trajectory: 26.7M input tokens (16.1M cached) and 2.0M output tokens across 1,811 calls in 48 minutes. At Kaggle's Neon prices that is about **$64**; at Hydrogen prices about $32. Most of those calls were compaction summaries caused by the bug, so this is an upper bound for a task of this size, not an estimate. Budget controls built into the harness:
+Measured on the D1 trajectory: 26.7M input tokens (16.1M cached) and 2.0M output tokens across 1,811 calls in 2 h 25 min. At Kaggle's Neon prices that is about **$64**; at Hydrogen prices about $32. About two thirds of the output tokens were compaction summaries caused by the bug, so this is not an estimate for a task of this size. Budget controls built into the harness:
 
-- Phase shares of the task's time limit, with a reserved wrap-up window and a hard finish margin, so a deliverable always exists before the deadline.
+- A one-hour soft limit on which all phases are planned, far below the six-hour task limit. If a deliverable is still missing or unfinished then, the run is extended once, by ten minutes.
+- Read-only tool calls of one reply run in parallel. Calls that write stay in order.
+- A soft cost limit, after which no new round starts.
 - A fix round starts only when the remaining budget covers its estimated cost.
 - Verification runs in a fresh, short context, not the builder's long one.
 - Recon and the document graph cost no model tokens.
@@ -64,7 +66,7 @@ Figure 1 (`writeup/figures/fig1_architecture.svg`) is generated from the orchest
 
 Verified locally:
 
-- **Unit tests:** 551 pass with the Sculta binary (545 pass and 6 skip without it). The suite needs no network: a fake model stream and a fake evaluator play the PLE WebSocket protocol.
+- **Unit tests:** 651 pass. The suite needs no network: a fake model stream and a fake evaluator play the PLE WebSocket protocol.
 - **Local kit check:** passed build (278 s, 641 MiB bundle), model, listen, smoke, MCP and cancel stages.
 - **Dev runs:** the D1 run used dataset revision `9ca4de831267`.
 

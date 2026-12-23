@@ -211,6 +211,7 @@ def fig_arch(out_dir: pathlib.Path = FIG_DIR, cfg: Config | None = None) -> list
       "STAMP_PHASES=ledger": "ledger" in phases,
       "STAMP_PHASES=verify": "verify" in phases,
       "STAMP_MAX_FIX_ROUNDS": cfg.max_fix_rounds > 0,
+      "STAMP_SOFT_GRACE_SEC": cfg.soft_grace_sec > 0,
       "STAMP_MAX_DONE_REJECTIONS": "ledger" in phases and cfg.max_done_rejections > 0,
   }
   edges = graph_edges()

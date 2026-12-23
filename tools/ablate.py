@@ -105,8 +105,8 @@ def patched_submission(path: pathlib.Path, model: str, stamp_env: dict[str, str]
 
 
 def run_env(env_path: pathlib.Path) -> dict[str, str]:
-  """Returns the keys of `env_path` that eval/run.py itself needs (for `--env-file`)."""
-  values = {**os.environ, **{k: v for k, v in parse_env(env_path).items() if v}}
+  """Returns the variables eval/run.py itself needs (for `--env-file`); the shell wins over `env_path`."""
+  values = {**parse_env(env_path), **{k: v for k, v in os.environ.items() if v}}
   return {k: v for k, v in values.items() if v and (k in MODEL_KEYS or k.startswith("JUDGE_"))}
 
 
@@ -146,7 +146,9 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--env", type=pathlib.Path, default=ROOT / ".env", help="user env with model keys")
   ap.add_argument("--model-base-url", default="", help="local models only")
   ap.add_argument("--max-total-sec", type=int, default=0,
-                  help="cap each task's STAMP budget (local dev runs; 0 = task timeout)")
+                  help="soft limit per task in seconds (0 = the harness default, 1 h)")
+  ap.add_argument("--context-window", type=int, default=0,
+                  help="context of a self-hosted model, when it is smaller than the model's own (e.g. Ollama num_ctx)")
   ap.add_argument("--dry-run", action="store_true")
   a = ap.parse_args(argv)
   if a.trials < 1 or a.parallel < 1:
@@ -160,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
   stamp_env = config_env(a.config)
   if a.max_total_sec > 0:
     stamp_env["STAMP_MAX_TOTAL_SEC"] = str(a.max_total_sec)
+  if a.context_window > 0:
+    stamp_env["STAMP_CONTEXT_WINDOW"] = str(a.context_window)
   stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
   out = (a.out if a.out.is_absolute() else pathlib.Path.cwd() / a.out).resolve() / run_name(a.config, a.model, stamp)
   if out.is_relative_to(ROOT):
