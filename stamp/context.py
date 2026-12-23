@@ -4,7 +4,9 @@
 for provider-side caching. `maybe_compact(llm)`:
 
 - stage 1 at `cfg.compact_at_tokens`: tool results older than the last
-  `KEEP_RECENT` messages are shrunk to `SHRINK_CHARS` chars;
+  `KEEP_RECENT` messages are shrunk to `SHRINK_CHARS` chars plus a pointer to
+  the full text on disk. It rewrites the cached prefix, so it waits until it
+  can free `MIN_SAVING` of the threshold instead of firing on every turn;
 - stage 2 at `cfg.hard_compact_at` (or `force=True` after a context-full
   400): the LLM writes a structured summary (`## Done`, `## Key numbers`,
   `## Open items`) and the history is rebuilt as
@@ -17,19 +19,23 @@ so a `note` or ledger row survives any compaction.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
 KEEP_RECENT = 12  # stage 1 leaves this many newest messages alone
 KEEP_TAIL = 8  # stage 2 keeps this many newest messages verbatim
 SHRINK_CHARS = 400
+MIN_SAVING = 0.15  # stage 1 runs only when it frees at least this share of `compact_at_tokens`
 IMAGE_TOKENS = 1000
 MAX_IMAGE_URL_CHARS = 6 * 1024**2
 CHARS_PER_TOKEN = 3.5
 SUMMARY_MAX_CHARS = 240_000  # transcript sent to the summariser
 SUMMARY_ITEM_CHARS = 3_000
-SUMMARY_OUTPUT_TOKENS = 4_000
-SHRUNK_MARK = "\n[... shrunk at compaction; {n} chars originally]"
+SUMMARY_CHARS_PER_TOKEN = 2.2  # numeric text; the summary call must fit where the history did not
+SUMMARY_OUTPUT_TOKENS = 6_000
+SHRUNK_MARK = "\n[... shrunk at compaction; {n} chars originally{where}]"
+SHRUNK_RE = re.compile(r"\[\.\.\. shrunk at compaction; [^\n]*\]$")
 SUMMARY_PROMPT = (
     "The conversation below is an engineering agent's transcript that no longer fits the "
     "context window. Write a dense summary for the agent to continue from, with exactly these "
@@ -51,6 +57,8 @@ class History:
     self.task: str | None = None
     self.compactions = 0
     self.summaries: list[str] = []
+    self._spilled = 0
+    self._scale = 1.0  # real prompt tokens per estimated token, from `observe`
 
   # --- building ---------------------------------------------------------------
 
@@ -77,7 +85,20 @@ class History:
   # --- size -------------------------------------------------------------------
 
   def estimate_tokens(self) -> int:
-    """Approximate token use, including a size-based allowance for images."""
+    """Approximate token use, including a size-based allowance for images, scaled by `observe`."""
+    return int(self._raw_tokens() * self._scale)
+
+  def observe(self, prompt_tokens: int) -> None:
+    """Corrects the estimate with the size the endpoint reported for the current messages.
+
+    Numeric engineering text runs near 2.2 characters per token, not `CHARS_PER_TOKEN`, and the
+    messages do not include the tool schemas.
+    """
+    raw = self._raw_tokens()
+    if prompt_tokens >= 1500 and raw > 0:
+      self._scale = min(2.5, max(0.7, prompt_tokens / raw))
+
+  def _raw_tokens(self) -> float:
     total = 0.0
     for m in self.messages:
       content = m.get("content")
@@ -94,7 +115,7 @@ class History:
                                                default=str))) / CHARS_PER_TOKEN
       else:
         total += len(json.dumps(m, default=str)) / CHARS_PER_TOKEN
-    return int(total)
+    return total
 
   # --- compaction ---------------------------------------------------------------
 
@@ -104,7 +125,8 @@ class History:
     tokens = self.estimate_tokens()
     if force or tokens >= int(self.cfg.hard_compact_at):
       return await self._stage2(llm) or images_changed
-    if tokens >= int(self.cfg.compact_at_tokens):
+    threshold = int(self.cfg.compact_at_tokens)
+    if tokens >= threshold and self._stage1_saving() >= MIN_SAVING * threshold:
       return self._stage1() or images_changed
     return images_changed
 
@@ -127,9 +149,39 @@ class History:
           changed = True
     return changed
 
+  def _old(self) -> list[dict[str, Any]]:
+    return self.messages[: max(0, len(self.messages) - KEEP_RECENT)]
+
+  def _stage1_saving(self) -> float:
+    """Tokens stage 1 would free now."""
+    saved = 0.0
+    for m in self._old():
+      content = m.get("content")
+      if isinstance(content, list):
+        saved += sum(max(IMAGE_TOKENS, len(p.get("image_url", {}).get("url", "")) / 32) for p in content
+                     if isinstance(p, dict) and p.get("type") == "image_url")
+      elif m.get("role") == "tool" and isinstance(content, str) and not SHRUNK_RE.search(content):
+        saved += max(0, len(content) - SHRINK_CHARS) / CHARS_PER_TOKEN
+    return saved * self._scale
+
+  def _spill(self, text: str) -> str:
+    """Saves a shrunk result harness-side; returns the pointer for the marker ("" when it cannot be saved)."""
+    out_dir = str(getattr(self.cfg, "out_dir", "") or "")
+    if not out_dir:
+      return ""
+    path = os.path.join(out_dir, f"history-{id(self):x}-{self._spilled + 1}.txt")
+    try:
+      os.makedirs(out_dir, exist_ok=True)
+      with open(path, "w", encoding="utf-8", errors="replace") as fh:
+        fh.write(text)
+    except OSError:
+      return ""
+    self._spilled += 1
+    return f"; full text: {path} (harness-side; read with hpython)"
+
   def _stage1(self) -> bool:
     changed = False
-    for m in self.messages[: max(0, len(self.messages) - KEEP_RECENT)]:
+    for m in self._old():
       content = m.get("content")
       if isinstance(content, list):
         for i, part in enumerate(content):
@@ -138,9 +190,9 @@ class History:
             changed = True
       if m.get("role") != "tool" or not isinstance(content, str):
         continue
-      if len(content) <= SHRINK_CHARS or content.endswith("originally]"):
+      if len(content) <= SHRINK_CHARS or SHRUNK_RE.search(content):
         continue
-      m["content"] = content[:SHRINK_CHARS] + SHRUNK_MARK.format(n=len(content))
+      m["content"] = content[:SHRINK_CHARS] + SHRUNK_MARK.format(n=len(content), where=self._spill(content))
       changed = True
     return changed
 
@@ -181,7 +233,7 @@ class History:
     return self.messages[:n_head], body[:cut], body[cut:]
 
   async def _summarize(self, llm: Any, middle: list[dict[str, Any]]) -> str:
-    transcript = _transcript(middle)
+    transcript = _transcript(middle, min(SUMMARY_MAX_CHARS, int(SUMMARY_CHARS_PER_TOKEN * int(self.cfg.hard_compact_at))))
     if llm is None:
       return _fallback(middle)
     try:
@@ -219,10 +271,10 @@ def _middle(text: str, limit: int) -> str:
   return text[:half] + f"\n[... {len(text) - 2 * half} chars omitted ...]\n" + text[-half:]
 
 
-def _transcript(middle: list[dict[str, Any]]) -> str:
+def _transcript(middle: list[dict[str, Any]], limit: int = SUMMARY_MAX_CHARS) -> str:
   lines = [_render(m) for m in middle]
   text = "\n\n".join(lines)
-  return _middle(text, SUMMARY_MAX_CHARS)
+  return _middle(text, limit)
 
 
 def _fallback(middle: list[dict[str, Any]]) -> str:

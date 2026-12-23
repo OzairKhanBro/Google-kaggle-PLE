@@ -11,7 +11,7 @@ def test_rev_defaults():
   cfg = config.Config()
   assert cfg.mirror_max_mb == 400
   assert cfg.ws_root == os.path.join(os.path.expanduser("~"), "ws")
-  assert cfg.docgraph is True and cfg.docgraph_timeout_sec == 240
+  assert cfg.docgraph is True and cfg.docgraph_timeout_sec == 120
 
 
 def test_docgraph_env_knob():

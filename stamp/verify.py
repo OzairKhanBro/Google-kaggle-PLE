@@ -6,7 +6,8 @@ gate, fresh-context LLM verifier, and the Finalize fixups.
   (directory: non-empty; file: `stat -c %s` > 0). Then by extension: `.zip` is
   tested and listed in the task container, `.py` is byte-compiled there, and
   `.xlsx/.docx/.ifc/.pdf/.dxf/.md/.csv/.json/.txt` are pulled harness-side and
-  checked with `toolkit.engcalc.selfcheck.check`. Never raises.
+  checked with `toolkit.engcalc.selfcheck.check`. A file (or a zip member) that
+  opens but holds only headers or filler is `placeholder`. Never raises.
 - **[plan 07 T1]** register-ID completeness: when `required_ids` (from recon) or
   hard ledger rows are given, every register-like table among the deliverables
   (csv/xlsx/md/docx, also inside a zip) is read harness-side; an ID the task
@@ -18,8 +19,11 @@ gate, fresh-context LLM verifier, and the Finalize fixups.
   one `find -printf` over the deliverable roots; passes when a file under a root
   changed (or an MCP write happened) and `session.final_message` is non-empty
   and names each root that changed.
+- `stage(ws, deliverables)`: refreshes the mirror from the container and unpacks
+  zips, so the verifier can open what was delivered with `hpython`.
 - `verifier(agent, briefing, ledger, deliverables, deadline)`: fresh history,
-  role `ro`, input is `ledger.open_hard()` (open or violated hard rows) plus the
+  role `ro` with a read-only ledger, input is every hard ledger row with the
+  builder's claim, its check and any change made after planning, plus the
   briefing and the acceptance listing; the model ends with a `report_verdict`
   tool call, with `PASS`/`GAPS` text parsing as the fallback.
 - `finalize(session, ws, deliverables)`: builds a missing `.zip` deliverable
@@ -28,13 +32,16 @@ gate, fresh-context LLM verifier, and the Finalize fixups.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
 import posixpath
 import re
+import shutil
 import tempfile
 import time
+import zipfile
 from typing import Any
 
 from stamp import taskbridge
@@ -93,11 +100,14 @@ class Report:
   ok: bool
   items: list[tuple[str, str, str]]
   members: dict[str, list[str]] = dataclasses.field(default_factory=dict)  # zip path -> member names
+  staged: dict[str, str] = dataclasses.field(default_factory=dict)  # zip path -> harness-side unpacked copy
 
   def listing_md(self) -> str:
     lines = []
     for path, status, detail in self.items:
       lines.append(f"- {path}: {status}" + (f" ({detail})" if detail else ""))
+      if path in self.staged:
+        lines.append(f"    unpacked for you at {self.staged[path]} (harness-side: open it with hpython)")
       for name in self.members.get(path, [])[:200]:
         lines.append(f"    - {name}")
     return "\n".join(lines) if lines else "- (none)"
@@ -181,7 +191,7 @@ async def _check_one(session, ws, path, full, kind, size, members) -> tuple[str,
     return "empty", "0 bytes"
   ext = posixpath.splitext(path)[1].lower()
   if ext == ".zip":
-    return await _check_zip(session, path, full, members)
+    return await _check_zip(session, ws, path, full, size, members)
   if ext == ".py":
     return await _check_py(session, full)
   if ext in PULL_EXT:
@@ -189,7 +199,7 @@ async def _check_one(session, ws, path, full, kind, size, members) -> tuple[str,
   return "ok", f"{size} bytes"
 
 
-async def _check_zip(session, path, full, members) -> tuple[str, str]:
+async def _check_zip(session, ws, path, full, size, members) -> tuple[str, str]:
   r = await session.exec(ZIP_CHECK.format(path=sq(full)), timeout_sec=120)
   out = str(r.get("output") or "")
   lines = [ln for ln in out.splitlines() if ln.strip()]
@@ -201,7 +211,34 @@ async def _check_zip(session, path, full, members) -> tuple[str, str]:
   members[path] = names
   if not names:
     return "empty", "zip has no members"
+  try:
+    with tempfile.TemporaryDirectory(prefix="stamp-zip-") as tmp:
+      local = await _local_copy(session, ws, full, ".zip", size, tmp)
+      stubs = await asyncio.to_thread(_zip_stubs, local, tmp) if local else []
+  except taskbridge.Cancelled:
+    raise
+  except Exception:  # pylint: disable=broad-except
+    stubs = []  # the content test is advisory; the archive itself opened
+  if stubs:
+    return "placeholder", f"{len(names)} members; unfinished: " + "; ".join(stubs[:8])
   return "ok", f"{len(names)} members"
+
+
+def _zip_stubs(local: str, tmp: str) -> list[str]:
+  """`name (reason)` for each member that opens but is still a skeleton."""
+  from toolkit.engcalc import selfcheck
+
+  out = []
+  with zipfile.ZipFile(local) as z:
+    infos = [i for i in z.infolist() if not i.is_dir() and i.file_size <= READ_LIMIT]
+    for n, info in enumerate(infos[:MAX_ZIP_TABLES]):
+      copy = os.path.join(tmp, f"stub{n}{posixpath.splitext(info.filename)[1].lower()}")
+      with open(copy, "wb") as fh:
+        fh.write(z.read(info))
+      reason = selfcheck.placeholder(copy)
+      if reason:
+        out.append(f"{info.filename} ({reason})")
+  return out
 
 
 async def _check_py(session, full) -> tuple[str, str]:
@@ -211,12 +248,13 @@ async def _check_py(session, full) -> tuple[str, str]:
   return "ok", "compiles"
 
 
-async def _local_copy(session, ws, full, ext, size, tmp, pull=True) -> str | None:
-  """A harness-side copy of `full`: the mirror (pulled first unless `pull=False`), else `read_file`
-  into `tmp`; None when the file is over `READ_LIMIT` and no mirror copy exists."""
-  if ws is not None and hasattr(ws, "local") and (hasattr(ws, "pull") or not pull):
+async def _local_copy(session, ws, full, ext, size, tmp) -> str | None:
+  """A harness-side copy of the container's `full`: `read_file` into `tmp`, or for a file over
+  `READ_LIMIT` a pull into the mirror; None when neither works. The mirror is otherwise left alone:
+  it may hold work the builder has not pushed yet."""
+  if size > READ_LIMIT and ws is not None and hasattr(ws, "local") and hasattr(ws, "pull"):
     try:
-      note = await ws.pull(full) if pull else ""
+      note = await ws.pull(full)
       local = ws.local(full) if not str(note).startswith("error:") else None
       if local and os.path.isfile(local):
         return local
@@ -241,6 +279,9 @@ async def _check_pulled(session, ws, full, ext, size) -> tuple[str, str]:
     if local is None:
       return "ok", f"{size} bytes (too large for a harness-side check)"
     ok, detail = selfcheck.check(local)
+    stub = selfcheck.placeholder(local) if ok else ""
+  if stub:
+    return "placeholder", stub
   return ("ok", detail) if ok else ("error", f"error: {detail}")
 
 
@@ -307,18 +348,16 @@ def _register_like(name: str, table: list[list[Any]]) -> bool:
 
 
 async def _register_ids(session: Any, ws: Any, path: str, full: str = "", size: int = 0,
-                        tmp: str = "", pulled: bool = True) -> list[tuple[str, list[list[Any]]]]:
+                        tmp: str = "") -> list[tuple[str, list[list[Any]]]]:
   """`(name, table)` for each register-like table of a deliverable (a file, or the members of a zip)."""
   ext = posixpath.splitext(path)[1].lower()
   if ext not in TABLE_EXT and ext != ".zip":
     return []
-  local = await _local_copy(session, ws, full or path, ext, size, tmp, pull=not pulled)
+  local = await _local_copy(session, ws, full or path, ext, size, tmp)
   if local is None:
     return []
   found: list[tuple[str, list[list[Any]]]] = []
   if ext == ".zip":
-    import zipfile  # pylint: disable=import-outside-toplevel
-
     with zipfile.ZipFile(local) as z:
       members = [i for i in z.infolist() if posixpath.splitext(i.filename)[1].lower() in TABLE_EXT
                  and not i.is_dir() and i.file_size <= READ_LIMIT][:MAX_ZIP_TABLES]
@@ -342,11 +381,9 @@ async def _register_gate(session, ws, paths, probes, items, workdir, required, l
   per_item: dict[int, list[tuple[str, list[list[Any]]]]] = {}
   with tempfile.TemporaryDirectory(prefix="stamp-register-") as tmp:
     for n, path in enumerate(paths):
-      if items[n][1] != "ok" or probes.get(n, ("", 0))[0] != "file":
+      if items[n][1] not in ("ok", "placeholder") or probes.get(n, ("", 0))[0] != "file":
         continue
-      ext = posixpath.splitext(path)[1].lower()
-      tables = await _register_ids(session, ws, path, _abs(path, workdir), probes[n][1], tmp,
-                                   pulled=ext in PULL_EXT)
+      tables = await _register_ids(session, ws, path, _abs(path, workdir), probes[n][1], tmp)
       if tables:
         per_item[n] = tables
   if not per_item:
@@ -372,7 +409,8 @@ async def _register_gate(session, ws, paths, probes, items, workdir, required, l
     if missing:
       shown = ", ".join(missing[:MAX_MISSING]) + (f" (+{len(missing) - MAX_MISSING} more)"
                                                    if len(missing) > MAX_MISSING else "")
-      items[n] = (items[n][0], "incomplete", f"missing IDs: {shown}")
+      stub = f"; {items[n][2]}" if items[n][1] == "placeholder" else ""
+      items[n] = (items[n][0], "incomplete", f"missing IDs: {shown}{stub}")
 
 
 # --- world mode ------------------------------------------------------------------------------------
@@ -424,13 +462,49 @@ async def world_acceptance(session: Any, briefing: Any, snapshot_before: dict[st
     else:
       items.append((root, "untouched", "no file changed under this root"))
   if writes:
-    items.append(("(mcp)", "ok", f"{writes} MCP call(s) made"))
+    items.append(("(mcp)", "ok", f"{writes} MCP call(s) that change app state"))
   if not final:
     items.append(("(final_message)", "empty", "final message is empty"))
   return Report(ok, items)
 
 
 # --- fresh-context verifier ----------------------------------------------------------------------
+
+
+STAGE_DIR = "_stamp_verify"
+STAGE_LIMIT = 200 * 2**20
+
+
+async def stage(ws: Any, deliverables: list[str]) -> dict[str, str]:
+  """Pulls each file deliverable into the mirror and unpacks zips; returns `{zip path: unpacked dir}`."""
+  staged: dict[str, str] = {}
+  if ws is None or not hasattr(ws, "pull") or not hasattr(ws, "local"):
+    return staged
+  for n, path in enumerate(deliverables):
+    if path.endswith("/") or not posixpath.splitext(path)[1]:
+      continue
+    try:
+      if str(await ws.pull(path)).startswith("error:"):
+        continue
+      local = ws.local(path)
+      if path.lower().endswith(".zip") and local:
+        target = os.path.join(ws.root, STAGE_DIR, f"{n}-{posixpath.basename(path)[:-4]}")
+        if await asyncio.to_thread(_unpack, local, target):
+          staged[path] = target
+    except taskbridge.Cancelled:
+      raise
+    except Exception:  # pylint: disable=broad-except
+      continue  # the verifier still has read_file on the container copy
+  return staged
+
+
+def _unpack(local: str, target: str) -> bool:
+  shutil.rmtree(target, ignore_errors=True)
+  with zipfile.ZipFile(local) as z:
+    if sum(i.file_size for i in z.infolist()) > STAGE_LIMIT:
+      return False
+    z.extractall(target)  # ZipFile drops absolute paths and `..`
+  return True
 
 
 class _VerifierTools:
@@ -447,6 +521,8 @@ class _VerifierTools:
     if name == "report_verdict":
       self.verdict = verdict_from_args(args)
       return ToolResult("verdict recorded")
+    if name == "ledger" and str((args if isinstance(args, dict) else {}).get("action") or "list").lower() != "list":
+      return ToolResult("error: the ledger is read-only for the verifier; report the problem as a gap")
     return await self.inner.call(name, args, deadline)
 
   def __getattr__(self, name: str) -> Any:
@@ -502,23 +578,25 @@ def parse_verdict(text: str) -> Gaps:
   return Gaps(False, ["\n".join(lines).strip()])
 
 
-def open_hard_md(ledger: Any) -> str:
-  """Markdown table of the open/violated hard rows (`ledger.open_hard()`), or a note when none."""
-  rows = _open_hard(ledger)
+def hard_rows_md(ledger: Any) -> str:
+  """Every hard row for the verifier: the builder's claim is shown, never used to leave a row out."""
+  rows = [r for r in (getattr(ledger, "rows", None) or []) if r.get("hard")]
   if not rows:
-    return "(no open or violated hard constraints in the ledger; still check the instruction yourself)"
-  lines = ["| id | status | requirement | source | evidence |", "|---|---|---|---|---|"]
+    return "(no hard constraints in the ledger; derive them from the instruction yourself)"
+  lines = ["The status and evidence are the builder's own claims. Recompute each row, `met` ones included.",
+           "| id | claimed | requirement | required | provided | source | evidence |", "|---|---|---|---|---|---|---|"]
   for r in rows:
     lines.append(f"| {r.get('id', '')} | {r.get('status', '')} | {_cell(r.get('text', ''), 200)} | "
+                 f"{_cell(r.get('required', ''), 40)} | {_cell(r.get('provided', ''), 40)} | "
                  f"{_cell(r.get('source', ''), 60)} | {_cell(r.get('evidence', ''), 160)} |")
+  checks = [f"- {r.get('id', '')}: `{_cell(r.get('check_code'), 300)}`" for r in rows if r.get("check_code")]
+  if checks:
+    lines += ["", "Checks the builder's side wrote (a check that cannot fail proves nothing):", *checks]
+  changed = getattr(ledger, "amendments", None) or {}
+  if changed:
+    lines += ["", "Changed after planning; confirm each against the source document:"]
+    lines += [f"- {row_id}: {_cell(note, 300)}" for row_id, notes in changed.items() for note in notes]
   return "\n".join(lines)
-
-
-def _open_hard(ledger: Any) -> list[dict[str, Any]]:
-  fn = getattr(ledger, "open_hard", None)
-  if callable(fn):
-    return list(fn())
-  return [r for r in (getattr(ledger, "rows", None) or []) if r.get("hard") and r.get("status") in ("open", "violated")]
 
 
 async def verifier(agent: Any, briefing: Any, ledger: Any, deliverables: list[str], deadline: float,
@@ -532,13 +610,13 @@ async def verifier(agent: Any, briefing: Any, ledger: Any, deliverables: list[st
     fresh.notes = list(getattr(agent.history, "notes", []) or [])
     fresh.ledger_text = str(getattr(agent.history, "ledger_text", "") or "")
     agent.history = fresh
-  agent.history.ledger_text = open_hard_md(ledger)
+  agent.history.ledger_text = hard_rows_md(ledger)
   listing = acceptance_report.listing_md() if hasattr(acceptance_report, "listing_md") else _plain_listing(
       acceptance_report, deliverables)
   system = prompts.render(
       prompts.VERIFIER_SYSTEM, workdir=getattr(session, "workdir", "/"),
       time_total_min=max(1, int((deadline - time.monotonic()) // 60)), deliverables=prompts.bullet(deliverables))
-  user = prompts.render(prompts.VERIFIER, briefing=_md(briefing), ledger=open_hard_md(ledger),
+  user = prompts.render(prompts.VERIFIER, briefing=_md(briefing), ledger=hard_rows_md(ledger),
                         deliverables=listing, instruction=getattr(session, "instruction", "")) + VERDICT_INSTRUCTION
   tools = _VerifierTools(agent.toolbox)
   original = agent.toolbox

@@ -58,7 +58,7 @@ async def test_ledger_recompute_flips_status(tmp_path):
   assert by_id["H1"].status == "violated"
   assert by_id["H2"].status == "met"
   assert by_id["M1"].status == "met"
-  assert by_id["H3"].status == "met" and "inconclusive" in by_id["H3"].evidence
+  assert by_id["H3"].status == "open" and "inconclusive" in by_id["H3"].evidence
   assert by_id["H1"].check["last_run"] and by_id["M1"].check["last_run"] is None
   assert any("H1" in f and "violated" in f for f in flips)
   assert any("H2" in f and "met" in f for f in flips)
@@ -95,7 +95,7 @@ def test_ledger_rows_are_register_requirements(tmp_path):
   assert "geotech.pdf p.4 §4.2" in led.summary_md()
 
 
-def test_open_hard_is_the_verifier_slice(tmp_path):
+def test_open_hard(tmp_path):
   led = Ledger(str(tmp_path / "l.json"))
   led.apply("add", id="A", text="a", hard=True, status="open")
   led.apply("add", id="B", text="b", hard=True, status="violated")
@@ -103,3 +103,21 @@ def test_open_hard_is_the_verifier_slice(tmp_path):
   led.apply("add", id="D", text="d", hard=False, status="open")
   led.apply("add", id="E", text="e", hard=True, status="n/a")
   assert [r.id for r in led.open_hard()] == ["A", "B"]
+
+
+def test_locked_hard_row_cannot_be_weakened(tmp_path):
+  led = Ledger(str(tmp_path / "l.json"))
+  led.apply("add", id="H1", text="VD <= 3%", hard=True, required="3", check_code="print('RESULT: violated')")
+  led.apply("add", id="S1", text="soft", hard=False)
+  led.lock()
+  for change in ({"hard": False}, {"required": "10"}, {"requirement": "VD ok"}, {"status": "n/a"}):
+    assert led.apply("update", id="H1", **change).startswith("error:"), change
+  assert led.apply("add", id="H1", text="VD ok", hard=False).startswith("error:"), "re-adding is an update"
+  assert led.apply("update", id="H1", status="met").startswith("error:"), "met needs evidence"
+  assert (led.get("H1").hard, led.get("H1").required, led.get("H1").status) == (True, "3", "open")
+  assert led.amendments == {}
+  assert led.apply("update", id="S1", requirement="other").startswith("S1"), "soft rows stay editable"
+  # a cited correction is allowed and recorded, and so is a replaced check
+  assert led.apply("update", id="H1", required="5", reason="E-601 note 4 allows 5%").startswith("H1")
+  led.apply("update", id="H1", check_code="print('RESULT: met')")
+  assert "E-601 note 4" in led.amendments["H1"][0] and "check code was replaced" in led.amendments["H1"][1]

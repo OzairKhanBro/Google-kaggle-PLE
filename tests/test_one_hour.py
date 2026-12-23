@@ -1,0 +1,418 @@
+"""Behaviour added with the 1 h soft limit: parallel calls, soft limits, fix-round safety, honest gates."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import time
+import zipfile
+from types import SimpleNamespace
+
+import pytest
+
+from stamp import orchestrator, taskbridge, verify
+from stamp.agent import Agent
+from stamp.config import Config
+from stamp.context import History
+from stamp.llm import Reply, ToolCall, Usage
+from stamp.tools import Toolbox, ToolResult
+from tests.fakes import ExecSession, FakeSession
+from tests.test_orchestrator import DELIVERABLES, TOTAL, Briefing, make, phase_calls, user_texts
+
+
+class Scripted:
+  """LLM double: replies in order, then "done"."""
+
+  def __init__(self, *replies):
+    self.replies, self.n = list(replies), 0
+
+  async def chat(self, messages, tools, **kw):
+    self.n += 1
+    return self.replies.pop(0) if self.replies else say("done")
+
+
+def say(text, finish="stop"):
+  return Reply(text, [], Usage(), finish, {"role": "assistant", "content": text or None})
+
+
+def call(*calls):
+  tcs = [ToolCall(f"c{n}", name, args) for n, (name, args) in enumerate(calls)]
+  return Reply("", tcs, Usage(), "tool_calls", {"role": "assistant", "content": None})
+
+
+def agent_for(tmp_path, llm, toolbox, **knobs):
+  cfg = Config(out_dir=str(tmp_path / "out"), ws_root=str(tmp_path / "ws"), **knobs)
+  return Agent(llm, toolbox, cfg, FakeSession(), History(cfg))
+
+
+async def go(agent, role="rw"):
+  return await agent.run("s", "u", role=role, effort="low", deadline=time.monotonic() + 600)
+
+
+class Slow:
+  """Tools that take 50 ms and record how many run at once and in which order they start and end."""
+
+  def __init__(self):
+    self.now = self.peak = 0
+    self.log = []
+
+  def schemas(self, role):
+    return []
+
+  async def call(self, name, args, deadline):
+    self.now += 1
+    self.peak = max(self.peak, self.now)
+    self.log.append(("start", args["k"]))
+    await asyncio.sleep(0.05 if args["k"] else 0.1)
+    self.log.append(("end", args["k"]))
+    self.now -= 1
+    return ToolResult(f"result {args['k']}")
+
+
+# --- parallel tool calls -------------------------------------------------------------------------
+
+
+async def test_reads_run_in_parallel_and_keep_call_order(tmp_path):
+  tb = Slow()
+  a = agent_for(tmp_path, Scripted(call(*[("read_file", {"k": k}) for k in range(6)])), tb)
+  await go(a)
+  assert tb.peak == 4  # cfg.parallel_tools
+  tools = [m for m in a.history.messages if m["role"] == "tool"]
+  assert [m["content"].split("\n")[0] for m in tools] == [f"result {k}" for k in range(6)]
+  assert [m["tool_call_id"] for m in tools] == [f"c{k}" for k in range(6)]
+
+
+async def test_a_write_waits_for_the_reads_before_it_and_blocks_those_after(tmp_path):
+  tb = Slow()
+  await go(agent_for(tmp_path, Scripted(call(("read_file", {"k": 0}), ("read_file", {"k": 1}), ("bash", {"k": 2}),
+                                             ("read_file", {"k": 3}), ("read_file", {"k": 4}))), tb))
+  start2, end2 = tb.log.index(("start", 2)), tb.log.index(("end", 2))
+  assert max(tb.log.index(("end", 0)), tb.log.index(("end", 1))) < start2
+  assert end2 < min(tb.log.index(("start", 3)), tb.log.index(("start", 4)))
+
+
+async def test_scripts_are_parallel_only_for_read_only_roles(tmp_path):
+  for role, knobs, peak in (("rw", {}, 1), ("ro", {}, 3), ("ro", {"parallel_tools": 1}, 1)):
+    tb = Slow()
+    await go(agent_for(tmp_path, Scripted(call(*[("hpython", {"k": k}) for k in range(3)])), tb, **knobs), role=role)
+    assert tb.peak == peak, (role, knobs)
+
+
+async def test_cancel_in_a_parallel_batch_stops_the_siblings(tmp_path):
+  finished = []
+
+  class TB(Slow):
+    async def call(self, name, args, deadline):
+      if args["k"] == 0:
+        raise taskbridge.Cancelled()
+      await asyncio.sleep(0.05)
+      finished.append(args["k"])
+
+  with pytest.raises(taskbridge.Cancelled):
+    await go(agent_for(tmp_path, Scripted(call(("read_file", {"k": 0}), ("read_file", {"k": 1}))), TB()))
+  await asyncio.sleep(0.1)
+  assert finished == []
+
+
+# --- cut-off replies and the error breaker -----------------------------------------------------------
+
+
+async def test_cut_or_empty_reply_is_not_done(tmp_path):
+  llm = Scripted(say("", "length"), say(""), say("Delivered memo.md."))
+  a = agent_for(tmp_path, llm, Slow())
+  assert await go(a) == "Delivered memo.md."
+  assert llm.n == 3
+  assert all(m.get("content") for m in a.history.messages if m["role"] == "assistant")
+  assert "cut off at the output limit" in a.history.messages[3]["content"]
+  llm = Scripted(*[say("")] * 10)
+  assert await go(agent_for(tmp_path, llm, Slow())) == ""
+  assert llm.n == 4, "the nudges are bounded"
+
+
+async def test_failing_commands_trip_the_breaker(tmp_path):
+  class Shell(Slow):
+    async def call(self, name, args, deadline):
+      return ToolResult(args["out"])
+
+  def runs(n, out):
+    return [call(("bash", {"out": out(k), "k": k})) for k in range(n)]
+
+  llm = Scripted(*runs(40, lambda k: f"line {k}\nKeyError: 'span'\n[exit code 1]"))
+  a = agent_for(tmp_path, llm, Shell())
+  await go(a)
+  assert llm.n == 12
+  assert sum("same error has occurred" in str(m["content"]) for m in a.history.messages) == 3
+  llm = Scripted(*runs(15, lambda k: "(no output)\n[exit code 1]"))  # different greps without a match
+  await go(agent_for(tmp_path, llm, Shell()))
+  assert llm.n == 16
+
+
+# --- soft limits -----------------------------------------------------------------------------------
+
+
+async def test_soft_limit_is_extended_once_for_an_unfinished_deliverable(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "", "tool_calls": [{"name": "bash", "arguments": {"command": "x"}}]},
+                 {"text": "Finished in the extension."}, {"text": "unused"}],
+      accept=[False], time_left=21600.0)  # unfinished at the soft limit, fine after the extension
+
+  async def exec_advances(command, timeout_sec=120):
+    session.execs.append(command)
+    clock["t"] = max(clock["t"], clock["start"] + TOTAL)  # the command outlives the soft limit
+    return {"exit_code": 0, "output": ""}
+
+  session.exec = exec_advances
+  state = await orchestrator.run(session, **kw)
+  assert state.path.count("build") == 1 and state.path[-2:] == ["finalize", "done"]
+  asked = [t for t in user_texts(phase_calls(llm, "build")[-1]["messages"]) if "one extension of about 10 minutes" in t]
+  assert len(asked) == 1 and DELIVERABLES[0] in asked[0]
+  assert "extended by 10 minutes" in session.final_message and "Finished in the extension." in session.final_message
+
+
+@pytest.mark.parametrize("accept,time_left,grace", [([True] * 6, 21600.0, 600), ([False] * 6, 3600.0, 600), ([False] * 6, 21600.0, 0)])
+async def test_no_extension_when_finished_or_out_of_time_or_off(tmp_path, accept, time_left, grace):
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "", "tool_calls": [{"name": "bash", "arguments": {"command": "x"}}]}, {"text": "d"}],
+      accept=accept, time_left=time_left, cfg=Config(fake_llm=True, soft_grace_sec=grace))
+
+  async def exec_advances(command, timeout_sec=120):
+    clock["t"] = clock["start"] + TOTAL
+    return {"exit_code": 0, "output": ""}
+
+  session.exec = exec_advances
+  await orchestrator.run(session, **kw)
+  assert "extended by" not in session.final_message
+
+
+async def test_cost_limit_ends_new_work(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "unexpected fix"}], verify=[["1. gap"]],
+      cfg=Config(fake_llm=True, max_cost_usd=5.0))
+  llm.cost_usd = 5.5
+  state = await orchestrator.run(session, **kw)
+  assert state.fix_rounds == 0
+  assert any("cost budget" in t for t in user_texts(phase_calls(llm, "build")[0]["messages"]))
+  assert "cost budget of $5 was reached" in session.final_message
+
+
+# --- fix rounds --------------------------------------------------------------------------------------
+
+
+async def test_final_message_keeps_the_findings_after_a_short_fix_reply(tmp_path):
+  findings = "Settlement is 82 mm against a 25 mm limit, so Block C fails; aggregate piers are recommended (memo section 4)."
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": findings}, {"text": "Fixed clause no."}, {"text": "Fixed typo."}],
+      verify=[["1. gap"], ["2. gap"], []])
+  await orchestrator.run(session, **kw)
+  final = session.final_message
+  assert findings in final and "Fixed typo." in final
+  assert final.count("Earlier summary") == 1
+
+
+async def test_a_file_broken_by_a_fix_round_is_restored(tmp_path):
+  state_of = {"calc": "ok"}
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "rewrote calc.xlsx"}], verify=[["1. gap"], []])
+
+  async def acceptance(sess, ws, deliverables):
+    items = [(p, state_of["calc"] if "calc" in p else "ok", "") for p in deliverables]
+    return SimpleNamespace(ok=all(s == "ok" for _, s, _ in items), items=items)
+
+  async def execute(command, timeout_sec=120):
+    session.execs.append(command)
+    if "echo STAMP_KEPT" in command:
+      state_of["calc"] = "error"  # what the fix round is about to do to the file
+      return {"exit_code": 0, "output": "STAMP_KEPT\n"}
+    if command.startswith("[ -e /tmp/stamp-keep/0 ]"):
+      state_of["calc"] = "ok"
+    return {"exit_code": 0, "output": ""}
+
+  kw["acceptance"], session.exec = acceptance, execute
+  state = await orchestrator.run(session, **kw)
+  assert state.acceptance.ok and "the version from before it was restored: /app/output/calc.xlsx" in session.final_message
+  restore = [c for c in session.execs if c.startswith("[ -e /tmp/stamp-keep/0 ]")]
+  assert len(restore) == 1 and "memo.md" not in restore[0]
+
+
+# --- honest gates ------------------------------------------------------------------------------------
+
+
+def _xlsx(*rows):
+  import openpyxl
+
+  wb, buf = openpyxl.Workbook(), io.BytesIO()
+  for row in rows:
+    wb.active.append(row)
+  wb.save(buf)
+  return buf.getvalue()
+
+
+def _docx(*paras):
+  import docx
+
+  d, buf = docx.Document(), io.BytesIO()
+  d.add_heading("Settlement memo", 1)
+  for p in paras:
+    d.add_paragraph(p)
+  d.save(buf)
+  return buf.getvalue()
+
+
+PROSE = "The long-term settlement of footing F-3 is 82 mm, which exceeds the 25 mm limit in specification section 31 20 00."
+
+
+@pytest.mark.parametrize("name,data,stub", [
+    ("a.xlsx", _xlsx(["ID", "Load", "Result"]), True), ("b.xlsx", _xlsx(["ID", "Load"], ["F1", 12.5]), False),
+    ("c.docx", _docx("TBD"), True), ("d.docx", _docx(PROSE), False),
+    ("e.csv", b"id,load\n", True), ("f.csv", b"id,load\nF1,3\n", False),
+    ("g.md", b"# Memo\n## Basis\nTo be completed.\n", True), ("h.md", ("# Memo\n" + PROSE).encode(), False),
+])
+def test_placeholder_detection(tmp_path, name, data, stub):
+  from toolkit.engcalc import selfcheck
+
+  (tmp_path / name).write_bytes(data)
+  assert selfcheck.check(tmp_path / name)[0] is True
+  assert bool(selfcheck.placeholder(tmp_path / name)) is stub
+
+
+async def test_header_only_workbook_in_the_zip_is_a_placeholder():
+  buf = io.BytesIO()
+  with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("schedule.xlsx", _xlsx(["ID", "Load"]))
+    z.writestr("memo.docx", _docx(PROSE))
+  path = "/app/output/submission.zip"
+  session = ExecSession(workdir="/app")
+  session.files[path] = buf.getvalue()
+  session.on("__STAMP_STAT__", lambda c: f"0 file {len(buf.getvalue())}", anywhere=True)
+  session.on("python3 -c", lambda c: "None\nschedule.xlsx\nmemo.docx\n")
+  report = await verify.acceptance(session, None, [path])
+  assert not report.ok and report.items[0][1] == "placeholder"
+  assert "schedule.xlsx" in report.items[0][2] and "memo.docx" not in report.items[0][2]
+
+
+async def test_placeholder_rejects_done_once_but_counts_as_present(tmp_path):
+  from stamp.graph import deliverables_exist
+
+  report = SimpleNamespace(ok=False, items=[("/a.xlsx", "placeholder", "every sheet is empty"), ("/b.md", "ok", "")])
+  assert deliverables_exist(report)
+  assert not deliverables_exist(SimpleNamespace(ok=False, items=[("/a.xlsx", "missing", "")]))
+  session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "done"}, {"text": "done"}])
+
+  async def acceptance(sess, ws, deliverables):
+    return report
+
+  kw["acceptance"] = acceptance
+  state = await orchestrator.run(session, **kw)
+  assert state.done_rejections == 1 and state.skeleton_directive_sent is False
+
+
+async def test_only_mcp_writes_count_as_work(tmp_path):
+  session = FakeSession(workdir="/app")
+  session.mcp_servers = [{"name": "apps", "url": "http://x"}]
+  tb = Toolbox(session, Config(out_dir=str(tmp_path), ws_root=str(tmp_path)))
+
+  class Client:
+    async def call_tool(self, tool, args):
+      return {"content": [{"type": "text", "text": "ok"}]}
+
+  tb._clients["apps"] = Client()
+  tb._catalog = [{"name": "sync_box", "server": "apps", "annotations": {"readOnlyHint": False}},
+                 {"name": "update_view", "server": "apps", "annotations": {"readOnlyHint": True}}]
+  until = time.monotonic() + 60
+
+  async def used(tool, how="mcp_call"):
+    before = tb.mcp_writes
+    text = (await tb.call(how, {"server": "apps", "tool": tool}, until)).text
+    return tb.mcp_writes - before, text.startswith("error:")
+
+  assert await used("list_emails") == (0, False) and await used("getMessage") == (0, False)
+  assert await used("send_email") == (1, False) and await used("sync_box") == (1, False)
+  assert await used("update_view") == (0, False), "the annotation beats the name"
+  assert await used("list_emails", "mcp_read") == (0, False)
+  assert await used("send_email", "mcp_read") == (0, True) and await used("mystery", "mcp_read") == (0, True)
+
+
+async def test_read_file_shows_the_container_version(tmp_path):
+  import hashlib
+
+  local, new = tmp_path / "ws" / "out.xlsx", _xlsx(["NEW", 1])
+  local.parent.mkdir()
+  local.write_bytes(_xlsx(["OLD", 1]))
+  session = ExecSession(workdir="/app")
+  session.files["/app/out.xlsx"] = new
+  remote = {"out": hashlib.sha256(new).hexdigest() + "  /app/out.xlsx"}
+  session.on("if [ -f ", lambda c: remote["out"])
+  ws = SimpleNamespace(local=lambda p: str(local))
+  tb = Toolbox(session, Config(out_dir=str(tmp_path / "o"), ws_root=str(tmp_path)), ws)
+  read = lambda: tb.call("read_file", {"path": "/app/out.xlsx"}, time.monotonic() + 60)
+  text = (await read()).text
+  assert "NEW" in text and "OLD" not in text and "mirror copy differs" in text
+  assert b"OLD" not in new and "OLD" in str(_cells(local)), "unpushed mirror work is not overwritten"
+  local.write_bytes(new)
+  assert "mirror copy" not in (await read()).text
+  n = len(session.execs)
+  await read()
+  assert len(session.execs) == n, "no second probe while nothing has written"
+  await tb.call("bash", {"command": "true"}, time.monotonic() + 60)
+  remote["out"] = "STAMP_ABSENT"
+  assert "not in the task container yet" in (await read()).text
+
+
+def _cells(path):
+  import openpyxl
+
+  return [[c.value for c in r] for r in openpyxl.load_workbook(path).active.iter_rows()]
+
+
+async def test_verifier_gets_the_zip_unpacked_and_cannot_edit_the_ledger(tmp_path):
+  root = tmp_path / "ws"
+  root.mkdir()
+  with zipfile.ZipFile(root / "submission.zip", "w") as z:
+    z.writestr("calc.csv", "id,load\nF1,3\n")
+
+  class WS:
+    pulled = []
+
+    def __init__(self):
+      self.root = str(root)
+
+    async def pull(self, path):
+      self.pulled.append(path)
+      return "pulled"
+
+    def local(self, path):
+      return str(root / "submission.zip")
+
+  staged = await verify.stage(WS(), ["/app/output/submission.zip", "/app/output/data/"])
+  target = staged["/app/output/submission.zip"]
+  assert WS.pulled == ["/app/output/submission.zip"]
+  assert open(f"{target}/calc.csv").read().startswith("id,load")
+  report = verify.Report(True, [("/app/output/submission.zip", "ok", "1 members")], staged=staged)
+  assert target in report.listing_md()
+  tools = verify._VerifierTools(SimpleNamespace(call=None))
+  out = await tools.call("ledger", {"action": "update", "id": "H1", "status": "met"}, 0)
+  assert out.text.startswith("error:")
+
+
+# --- parallel readers (STAMP_READERS) ------------------------------------------------------------------
+
+
+async def test_read_docs_fans_out_to_read_only_agents(tmp_path):
+  ask = {"name": "read_docs", "arguments": {"tasks": [
+      {"question": "What is the bearing limit?", "paths": ["/app/geo.pdf"]}, {"question": "Which code year?", "paths": []}]}}
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "", "tool_calls": [ask]}, {"text": "3000 psf (geo.pdf p.4)"}, {"text": "not found"},
+                 {"text": "plan"}, {"text": "done"}], cfg=Config(fake_llm=True, readers=True))
+  await orchestrator.run(session, **kw)
+  readers = phase_calls(llm, "read")
+  assert len(readers) == 2
+  names = {t["function"]["name"] for t in readers[0]["tools"]}
+  assert names == {"read_file", "view_image", "hpython", "doc_find", "doc_neighbors"}
+  assert all(len(r["messages"]) <= 3 for r in readers), "each reader starts from its own history"
+  result = [m for m in phase_calls(llm, "plan")[-1]["messages"] if m["role"] == "tool"][0]["content"]
+  assert "3000 psf (geo.pdf p.4)" in result and "Which code year?" in result
+
+
+def test_read_docs_is_off_by_default(tmp_path):
+  tb = Toolbox(FakeSession(), Config(out_dir=str(tmp_path)))
+  assert "read_docs" not in {s["function"]["name"] for s in tb.schemas("rw")}

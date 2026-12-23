@@ -18,7 +18,8 @@ from stamp.config import Config
 from stamp.ledger import Ledger
 
 MIN_VERIFY_SEC = 120.0
-GEOMETRY_SHARES = {"plan": 0.05, "build_until": 0.65}
+GEOMETRY_SHARES = {"plan": 0.08, "build_until": 0.65}
+PRESENT = ("ok", "placeholder", "incomplete")  # acceptance statuses of a deliverable that exists and opens
 
 
 @dataclasses.dataclass
@@ -40,6 +41,8 @@ class State:
   new_violations: bool = False  # the last recompute flipped a row to violated
   feedback_rounds: int = 0  # recompute -> build bounces taken
   fix_started_at: float | None = None  # clock at the start of the current Fix round
+  grace_ready: bool = False  # soft limit reached with an unfinished deliverable and time left to extend
+  over_cost: bool = False  # `max_cost_usd` spent: no further fix or feedback rounds
 
   def now(self) -> float:
     return self.budget.clock()
@@ -80,8 +83,11 @@ def g_skeleton_gate(s: State) -> bool:
 
 
 def g_skeleton_done(s: State) -> bool:
-  ok = s.acceptance is not None and bool(getattr(s.acceptance, "ok", False))
-  return ok or s.budget.elapsed_frac() >= s.shares.get("skeleton_by", s.cfg.share_skeleton_by)
+  return deliverables_exist(s.acceptance) or s.budget.elapsed_frac() >= s.shares.get("skeleton_by", s.cfg.share_skeleton_by)
+
+
+def g_grace(s: State) -> bool:
+  return s.grace_ready
 
 
 def g_time_cut(s: State) -> bool:
@@ -90,7 +96,7 @@ def g_time_cut(s: State) -> bool:
 
 def g_done_rejected(s: State) -> bool:
   """A "done" with a non-ok deliverable goes back to the builder (at most `max_done_rejections` times);
-  a deliverable that only lacks register IDs (`incomplete`, plan 07 T1) sends it back once."""
+  a deliverable that exists but lacks register IDs or real content sends it back once."""
   if not ("ledger" in s.enabled and bool(_missing(s.acceptance)) and s.run.done_rejections < s.cfg.max_done_rejections
           and s.budget.can_start_fix_round(0.0)):
     return False
@@ -98,7 +104,7 @@ def g_done_rejected(s: State) -> bool:
 
 
 def g_flips_to_builder(s: State) -> bool:
-  return (s.fix_started_at is None and s.new_violations and s.writes_since_recompute > 0
+  return (s.fix_started_at is None and s.new_violations and s.writes_since_recompute > 0 and not s.over_cost
           and s.feedback_rounds < s.cfg.max_fix_rounds
           and s.budget.elapsed_frac() < s.shares.get("build_until", s.cfg.share_build_until) and not s.time_cut())
 
@@ -110,7 +116,7 @@ def g_verify(s: State) -> bool:
 
 def g_fix(s: State) -> bool:
   gaps = s.verify_result
-  if gaps is None or bool(getattr(gaps, "passed", False)):
+  if gaps is None or bool(getattr(gaps, "passed", False)) or s.over_cost:
     return False
   return (s.run.fix_rounds < s.cfg.max_fix_rounds and s.budget.can_start_fix_round()
           and s.budget.final_deadline - s.now() >= MIN_VERIFY_SEC + 60)
@@ -127,12 +133,14 @@ GRAPH: dict[str, list[Edge]] = {
         Edge(g_always, "build", "no skeleton gate", ""),
     ],
     "skeleton": [
+        Edge(g_grace, "build", "soft limit, deliverable unfinished: extend once", "STAMP_SOFT_GRACE_SEC"),
         Edge(g_time_cut, "finalize", "T - margin reached", "STAMP_FINISH_MARGIN_SEC"),
-        Edge(g_skeleton_done, "build", "deliverable exists or elapsed >= share_skeleton_by (directive injected)",
+        Edge(g_skeleton_done, "build", "deliverable exists, or share_skeleton_by elapsed",
              "STAMP_SHARE_SKELETON_BY"),
         Edge(g_always, "build", "builder stopped early: done check", ""),
     ],
     "build": [
+        Edge(g_grace, "build", "soft limit, deliverable unfinished: extend once", "STAMP_SOFT_GRACE_SEC"),
         Edge(g_time_cut, "finalize", "T - margin reached", "STAMP_FINISH_MARGIN_SEC"),
         Edge(g_done_rejected, "build", "deliverable missing: done rejected", "STAMP_MAX_DONE_REJECTIONS"),
         Edge(g_ledger, "recompute", "ledger on: recompute checks", "STAMP_PHASES=ledger"),
@@ -140,6 +148,7 @@ GRAPH: dict[str, list[Edge]] = {
         Edge(g_always, "finalize", "builder done, no verify", ""),
     ],
     "recompute": [
+        Edge(g_grace, "build", "soft limit, deliverable unfinished: extend once", "STAMP_SOFT_GRACE_SEC"),
         Edge(g_time_cut, "finalize", "T - margin reached", "STAMP_FINISH_MARGIN_SEC"),
         Edge(g_flips_to_builder, "build", "new violations after a write", "STAMP_MAX_FIX_ROUNDS"),
         Edge(g_verify, "verify", "verify on and time left", "STAMP_PHASES=verify"),
@@ -150,6 +159,7 @@ GRAPH: dict[str, list[Edge]] = {
         Edge(g_always, "finalize", "PASS, or no time for another round", ""),
     ],
     "fix": [
+        Edge(g_grace, "build", "soft limit, deliverable unfinished: extend once", "STAMP_SOFT_GRACE_SEC"),
         Edge(g_time_cut, "finalize", "T - margin reached", "STAMP_FINISH_MARGIN_SEC"),
         Edge(g_ledger, "recompute", "ledger on: recompute checks", "STAMP_PHASES=ledger"),
         Edge(g_verify, "verify", "verify on and time left", "STAMP_PHASES=verify"),
@@ -186,14 +196,19 @@ def kind_shares(cfg: Config, kind: str) -> dict[str, float]:
 
 
 def _missing(report: Any) -> list[str]:
-  """The non-ok deliverables of a failed acceptance; an `incomplete` one carries its missing IDs."""
+  """The non-ok deliverables of a failed acceptance; `incomplete` and `placeholder` ones say what is missing."""
   if report is None or getattr(report, "ok", True):
     return []
-  return [f"{p} (incomplete: {d})" if s == "incomplete" else p
+  return [f"{p} ({s}: {d})" if s in ("incomplete", "placeholder") else p
           for p, s, d in (getattr(report, "items", None) or []) if s != "ok"] or ["(see acceptance report)"]
 
 
 def only_incomplete(report: Any) -> bool:
-  """True when every non-ok deliverable is `incomplete` (present and readable, register IDs missing)."""
+  """True when every non-ok deliverable exists and opens (`incomplete` register or `placeholder` content)."""
   bad = [s for _, s, _ in (getattr(report, "items", None) or []) if s != "ok"]
-  return bool(bad) and all(s == "incomplete" for s in bad)
+  return bool(bad) and all(s in PRESENT for s in bad)
+
+
+def deliverables_exist(report: Any) -> bool:
+  """True when the acceptance report is ok, or lists only deliverables that exist (perhaps unfinished)."""
+  return report is not None and (bool(getattr(report, "ok", False)) or only_incomplete(report))

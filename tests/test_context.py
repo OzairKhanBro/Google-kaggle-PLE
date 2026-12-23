@@ -10,6 +10,10 @@ from stamp.llm import LLM
 from tests.fakes import FakeSession, write_script
 
 
+def tmp_cfg(tmp_path, **kw):
+  return Config(out_dir=str(tmp_path / "out"), **kw)
+
+
 def filled(cfg, n_tools=20, size=2000) -> History:
   """system + task + n assistant/tool pairs, each tool result `size` chars."""
   h = History(cfg)
@@ -53,8 +57,8 @@ async def test_no_compaction_below_threshold():
   assert h.messages == before
 
 
-async def test_stage1_shrinks_old_tool_results_only():
-  cfg = Config(compact_at_tokens=5000, hard_compact_at=10_000_000)
+async def test_stage1_shrinks_old_tool_results_only(tmp_path):
+  cfg = tmp_cfg(tmp_path, compact_at_tokens=5000, hard_compact_at=10_000_000)
   h = filled(cfg, n_tools=20, size=2000)  # ~ 20*2000/3.5 = 11.4k tokens
   assert h.estimate_tokens() > 5000
   before = copy.deepcopy(h.messages)
@@ -64,7 +68,10 @@ async def test_stage1_shrinks_old_tool_results_only():
   assert tail == before[-12:]
   for m in head:
     if m["role"] == "tool":
-      assert len(m["content"]) <= SHRINK_CHARS + 80
+      note = m["content"][SHRINK_CHARS:]
+      assert "2002 chars originally" in note or "2003 chars originally" in note
+      spilled = note.split("full text: ")[1].split(" (harness-side")[0]
+      assert open(spilled).read() == before[h.messages.index(m)]["content"]
       assert m["content"].startswith(before[h.messages.index(m)]["content"][:SHRINK_CHARS])
     else:
       assert m == before[h.messages.index(m)]
@@ -128,3 +135,37 @@ async def test_stage2_survives_llm_failure(tmp_path):
   before = copy.deepcopy(h.messages)
   assert await h.maybe_compact(BrokenLLM()) is True
   assert h.messages[-8:] == before[-8:] and len(h.messages) < len(before)
+
+
+async def test_stage1_waits_until_it_frees_enough(tmp_path):
+  """Past the threshold the cached prefix is rewritten in batches, not on every turn."""
+  h = History(tmp_cfg(tmp_path))
+  h.set_system("s" * 4000)
+  h.set_task("t" * 40000)
+  rewrites = turns = 0
+  for k in range(200):
+    before = [str(m["content"]) for m in h.messages]
+    await h.maybe_compact(None)
+    if h.estimate_tokens() >= h.cfg.compact_at_tokens or rewrites:
+      turns += 1
+    rewrites += [str(m["content"]) for m in h.messages] != before
+    h.append({"role": "assistant", "content": "a" * 1500})
+    h.append({"role": "tool", "tool_call_id": str(k), "content": "r" * 12000})
+  assert rewrites >= 1 and turns > 60
+  assert rewrites <= turns / 6
+
+
+def test_estimate_follows_the_reported_prompt_size():
+  h = History(Config())
+  h.set_task("12.5 kN " * 5000)
+  raw = h.estimate_tokens()
+  h.observe(18000)
+  assert abs(h.estimate_tokens() - 18000) <= 1 and raw < 12000
+  h.observe(100)  # too small to calibrate on
+  assert abs(h.estimate_tokens() - 18000) <= 1
+
+
+def test_small_windows_get_smaller_results_and_summaries():
+  cfg = Config.from_env({"MODEL_NAME": "gemma4:12b", "STAMP_CONTEXT_WINDOW": "49152"})
+  assert cfg.result_chars == 12288
+  assert Config.from_env({"MODEL_NAME": "gemini-4-neon"}).result_chars == 20000

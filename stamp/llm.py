@@ -8,7 +8,8 @@ One code path for every `google-cloud/<id>` model (spec section 3.5):
 - `usage` reported to the evaluator per call and priced locally
   (`stamp.pricing`), accumulated in `LLM.cost_usd`;
 - backoff `(5, 15, 30, 60, 120)` on 408/409/429/5xx, connection errors and
-  dropped streams; a 400 is never retried unchanged: `_remedy` renames
+  dropped streams, then every `OUTAGE_WAIT` s until the caller's deadline
+  (`CutOff`), so an outage costs one phase and not the task; a 400 is never retried unchanged: `_remedy` renames
   `max_completion_tokens` -> `max_tokens`, drops `reasoning_effort` or lowers
   the output limit when the error names one, and a context-full 400 raises
   `ContextFull` for the caller to compact the history;
@@ -34,6 +35,7 @@ from typing import Any
 import openai
 
 RETRY_WAITS = (5, 15, 30, 60, 120)
+OUTAGE_WAIT = 60  # between attempts once RETRY_WAITS is spent and the caller has a deadline
 MIN_OUTPUT = 1024  # the fewest output tokens to ask for
 # How endpoints word a 400 saying the conversation no longer fits.
 CONTEXT_FULL = re.compile(
@@ -293,8 +295,8 @@ class LLM:
 
     Raises:
       ContextFull: a 400 said the conversation does not fit.
-      CutOff: the deadline passed while streaming.
-      openai.APIError: a non-retryable error, or retries exhausted.
+      CutOff: the deadline passed while streaming or waiting out an outage.
+      openai.APIError: a non-retryable error, or retries exhausted without a deadline.
     """
     self.calls.append({
         "messages": messages, "tools": tools, "effort": effort,
@@ -345,12 +347,12 @@ class LLM:
         continue
       except (openai.APIError, StreamCut) as exc:  # connection, timeout, dropped stream
         failure = exc
-      wait = next(waits, None)
+      wait = next(waits, None if deadline is None else OUTAGE_WAIT)
       if wait is None:
         raise failure
       if deadline is not None and time.monotonic() + wait > deadline:
         await self.session.log(f"model call failed ({str(failure)[:300]}); no time left to wait {wait}s")
-        raise failure
+        raise CutOff() from failure
       await self.session.log(f"model call failed ({str(failure)[:300]}); again in {wait}s")
       await asyncio.sleep(wait)
 
@@ -473,7 +475,7 @@ class LLM:
             int(getattr(usage, "completion_tokens", 0) or 0),
         ),
         finish_reason=acc.finish or "stop",
-        raw_message=acc.message(),
+        raw_message=_replayable(acc.message()),
     )
 
   # --- fake route -----------------------------------------------------------------
@@ -514,6 +516,15 @@ class LLM:
           for c in tool_calls
       ]
     return Reply(text, tool_calls, usage, "tool_calls" if tool_calls else "stop", raw)
+
+
+def _replayable(message: dict[str, Any]) -> dict[str, Any]:
+  """`message` with unparseable tool arguments wrapped as JSON: endpoints refuse to be sent them back."""
+  for call in message.get("tool_calls") or []:
+    fn = call["function"]
+    if not isinstance(parse_arguments(fn["arguments"]), dict):
+      fn["arguments"] = json.dumps({"_unparsed": fn["arguments"][:500]})
+  return message
 
 
 def _price(model: str, usage: Usage) -> float:

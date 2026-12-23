@@ -316,10 +316,10 @@ def test_ro_role_has_no_write_tools(tmp_path):
   ro = {s["function"]["name"] for s in tb.schemas("ro")}
   rw = {s["function"]["name"] for s in tb.schemas("rw")}
   assert ro == set(RO_TOOLS) == {
-      "read_file", "view_image", "hpython", "mcp_find", "doc_find", "doc_neighbors", "playbook", "clause_find",
-      "ledger", "note"
+      "read_file", "view_image", "hpython", "pull", "mcp_find", "mcp_read", "doc_find", "doc_neighbors", "playbook",
+      "clause_find", "ledger", "note"
   }
-  assert not ro & {"bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call"}
+  assert not ro & {"bash", "python", "write_file", "edit_file", "push", "mcp_call"}
   assert ro < rw
   assert {"bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call"} < rw
   for s in tb.schemas("rw"):

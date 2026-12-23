@@ -1,4 +1,4 @@
-"""STAMP_MAX_TOTAL_SEC caps the task budget for local dev runs (D1: 6 h agent timeout)."""
+"""STAMP_MAX_TOTAL_SEC is the soft limit the phases are planned on (1 h; the agent timeout is 6 h)."""
 
 from types import SimpleNamespace
 
@@ -10,8 +10,9 @@ def _session(timeout):
   return SimpleNamespace(limits={"agent_timeout_sec": timeout})
 
 
-def test_no_cap_by_default_uses_task_timeout():
-  assert Config().max_total_sec == 0
+def test_default_soft_limit_is_one_hour_and_zero_means_task_timeout():
+  assert Config().max_total_sec == 3600
+  assert Config.from_env({"STAMP_MAX_TOTAL_SEC": "0"}).max_total_sec == 0
   assert _total_sec(_session(21600)) == 21600.0
 
 

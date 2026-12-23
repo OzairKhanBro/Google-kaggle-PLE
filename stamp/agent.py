@@ -3,7 +3,8 @@
 `Agent(llm, toolbox, cfg, session, history).run(system, user, *, role, effort,
 deadline, stop_when=None)` returns the model's final text. Per step:
 
-- tool calls run sequentially; each result goes back as a `role: "tool"`
+- read-only tool calls of one reply run concurrently (`cfg.parallel_tools`),
+  the others one at a time in order; each result goes back as a `role: "tool"`
   message with `[time left: Nm]` appended; images come after the tool
   messages as one user message of `image_url` data URIs (only while
   `cfg.vision_ok`);
@@ -12,6 +13,8 @@ deadline, stop_when=None)` returns the model's final text. Per step:
 - with less than `WRAP_UP_SEC` to the deadline the model is asked once
   more with `tool_choice="none"` and a wrap-up message, and its text is
   returned;
+- an empty reply, or one cut at the output limit, is not a "done": the model
+  is asked to continue, at most `MAX_NUDGES` times in a row;
 - `ContextFull` triggers `history.maybe_compact(force=True)` and one retry.
 """
 
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 import time
 from typing import Any, Callable
 
@@ -27,8 +31,14 @@ from stamp import taskbridge
 from stamp.llm import Reply
 from stamp.tools import ToolResult
 
-WRAP_UP_SEC = 240
+WRAP_UP_SEC = 150
 MAX_BATCH_IMAGES = 4
+MAX_NUDGES = 3
+PARALLEL_TOOLS = frozenset({"read_file", "view_image", "doc_find", "doc_neighbors", "clause_find", "playbook",
+                            "mcp_find", "mcp_read", "read_docs", "ledger", "note"})
+FAILED_RE = re.compile(r"\[exit code -?\d+\]|\[timed out\]")
+CUT_MESSAGE = ("[harness] Your last reply was {what}, so nothing was done with it. Continue from where you were: make the next "
+               "tool call, in smaller steps if a file or script was too long, or give your final answer as text.")
 WRAP_UP_MESSAGE = (
     "[time is nearly up: about {secs} s left. Stop using tools. Give your final answer now: "
     "what was delivered, where, and anything unfinished.]"
@@ -71,6 +81,7 @@ class Agent:
     phase = phase or role
     last_text = ""
     wrapped = False
+    nudges = 0
     wrap_window = min(WRAP_UP_SEC, max(1, (deadline - time.monotonic()) / 4))
     turn_deadline = min(deadline, pause_at) if pause_at is not None else deadline
     while True:
@@ -90,6 +101,15 @@ class Agent:
         self.paused = pause_at is not None
         return last_text
       self.steps += 1
+      history.observe(reply.usage.input_tokens)
+      cut = reply.finish_reason == "length" or not (reply.text or "").strip()
+      if cut and not reply.tool_calls and not wrap and nudges < MAX_NUDGES:
+        nudges += 1
+        history.append({**reply.raw_message, "content": reply.raw_message.get("content") or "(no answer)"})
+        history.append({"role": "user", "content": CUT_MESSAGE.format(
+            what="cut off at the output limit" if reply.finish_reason == "length" else "empty")})
+        continue
+      nudges = 0
       history.append(reply.raw_message)
       last_text = reply.text or last_text
       if wrap or not reply.tool_calls or (stop_when is not None and stop_when(reply)):
@@ -97,7 +117,7 @@ class Agent:
           history.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                           "content": "Phase completed without executing this call."})
         return reply.text or last_text
-      if await self._execute(reply, deadline, min(turn_deadline, deadline - wrap_window)):
+      if await self._execute(reply, deadline, min(turn_deadline, deadline - wrap_window), role):
         self.paused = pause_at is not None  # error breaker ends the run like a cut-off
         return last_text
 
@@ -117,40 +137,43 @@ class Agent:
         return None
     return None
 
-  async def _execute(self, reply: Reply, deadline: float, tool_deadline: float) -> bool:
-    """Runs the batch; returns True when the repeated-error breaker says to end the run."""
+  async def _execute(self, reply: Reply, deadline: float, tool_deadline: float, role: str = "") -> bool:
+    """Runs the reply's calls; returns True when the repeated-error breaker says to end the run.
+
+    Consecutive read-only calls run together (`cfg.parallel_tools` at a time); any other call waits for
+    the ones before it and runs alone. Results go into the history in call order either way.
+    """
+    calls = list(reply.tool_calls)
+    width = max(1, int(getattr(self.cfg, "parallel_tools", 1) or 1))
+    results: list[ToolResult] = []
+    i = 0
+    while i < len(calls):
+      n = 1
+      if width > 1 and _parallel_safe(calls[i].name, role):
+        while i + n < len(calls) and _parallel_safe(calls[i + n].name, role):
+          n += 1
+      results += await self._run_batch(calls[i:i + n], tool_deadline, width)
+      i += n
     images: list[bytes] = []
     nudge = ""
     stop = False
     limit = int(getattr(self.cfg, "error_breaker", 0) or 0)
-    for call in reply.tool_calls:
-      try:
-        seconds = tool_deadline - time.monotonic()
-        if seconds <= 0:
-          result = ToolResult("Tool paused because the phase is ending.")
-        else:
-          result = await asyncio.wait_for(self.toolbox.call(call.name, call.arguments, tool_deadline), seconds)
-      except (taskbridge.Cancelled, asyncio.CancelledError):
-        raise  # a cancelled task ends the loop; it is never a tool error
-      except Exception as exc:  # pylint: disable=broad-except
-        result = ToolResult(f"error: {call.name} failed: {type(exc).__name__}: {str(exc)[:1000]}")
-      if not isinstance(result, ToolResult):
-        result = ToolResult(str(result))
+    for call, result in zip(calls, results):
       text = f"{result.text}\n[time left: {_minutes(deadline)}m]"
       self.history.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": text})
       images.extend((result.images or [])[:MAX_BATCH_IMAGES - len(images)])
       if limit > 0:
-        if result.text.startswith("error:"):
-          key = (call.name, result.text[:80])
-          self._err_count = self._err_count + 1 if key == self._err_key else 1
-          self._err_key = key
-          if self._err_count == limit:
-            nudge = (f"The same error has occurred {limit} times: {result.text[:200]}. Stop retrying this call; "
-                     "change the approach (different tool, smaller step, or read the error source).")
-          if self._err_count >= 2 * limit:
-            stop = True
-        else:
+        key, patience = _failure(call, result.text)
+        if key is None:
           self._err_key, self._err_count = None, 0
+          continue
+        self._err_count = self._err_count + 1 if key == self._err_key else 1
+        self._err_key = key
+        if self._err_count % limit == 0 and self._err_count < patience * limit:
+          nudge = (f"The same error has occurred {self._err_count} times: {key[1][:200]}. Stop retrying this call; "
+                   "change the approach (different tool, smaller step, or read the error source).")
+        if self._err_count >= patience * limit:
+          stop = True
     if images and getattr(self.cfg, "vision_ok", True):
       parts: list[dict[str, Any]] = [{"type": "text", "text": f"{len(images)} image(s) from the tool calls above:"}]
       for png in images:
@@ -162,6 +185,56 @@ class Agent:
     if stop:
       await self.session.log(f"repeated identical tool error x{self._err_count}; ending the run")
     return stop
+
+  async def _run_batch(self, calls: list[Any], tool_deadline: float, width: int) -> list[ToolResult]:
+    if len(calls) == 1:
+      return [await self._call_tool(calls[0], tool_deadline)]
+    sem = asyncio.Semaphore(width)
+
+    async def bounded(call: Any) -> ToolResult:
+      async with sem:
+        return await self._call_tool(call, tool_deadline)
+
+    tasks = [asyncio.create_task(bounded(c)) for c in calls]
+    try:
+      return list(await asyncio.gather(*tasks))
+    except BaseException:  # a cancelled session: no sibling may keep running
+      for task in tasks:
+        task.cancel()
+      await asyncio.gather(*tasks, return_exceptions=True)
+      raise
+
+  async def _call_tool(self, call: Any, tool_deadline: float) -> ToolResult:
+    try:
+      seconds = tool_deadline - time.monotonic()
+      if seconds <= 0:
+        return ToolResult("Tool paused because the phase is ending.")
+      result = await asyncio.wait_for(self.toolbox.call(call.name, call.arguments, tool_deadline), seconds)
+    except (taskbridge.Cancelled, asyncio.CancelledError):
+      raise  # a cancelled task ends the loop; it is never a tool error
+    except Exception as exc:  # pylint: disable=broad-except
+      return ToolResult(f"error: {call.name} failed: {type(exc).__name__}: {str(exc)[:1000]}")
+    return result if isinstance(result, ToolResult) else ToolResult(str(result))
+
+
+def _parallel_safe(name: str, role: str) -> bool:
+  return name in PARALLEL_TOOLS or (name == "hpython" and role not in ("", "rw"))
+
+
+def _failure(call: Any, text: str) -> tuple[tuple[str, str] | None, int]:
+  """`(key, patience)`: what identifies a repeat of this failure and how many nudges precede ending the run.
+
+  `error:` results are harness refusals (ended at twice the limit). A command that exits non-zero is
+  normal while debugging, so it gets longer; it is identified by its last output line, or by its
+  arguments when it printed nothing (two different `grep`s without a match are not a repeat).
+  """
+  if text.startswith("error:"):
+    return (call.name, text[:80]), 2
+  lines = text.rstrip().splitlines()
+  if call.name in ("bash", "python", "hpython") and lines and FAILED_RE.search(lines[-1]):
+    body = [ln.strip() for ln in lines[:-1] if ln.strip() and ln.strip() != "(no output)"]
+    return (call.name, body[-1][:200] if body else f"{lines[-1]} for {str(call.arguments)[:160]}"), 4
+  return None, 0
 
 
 def _minutes(deadline: float) -> int:

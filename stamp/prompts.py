@@ -37,7 +37,7 @@ A file that exists in the right format earns points; a perfect calculation that 
 4. Hard constraints (code limits, capacities, clearances, budgets, required sections) are pass/fail. Track each one; a design that violates one is a failed design.
 5. Watch the clock: every tool result ends with `[time left: Nm]`. Leave time to re-open each deliverable and check it. Stop using tools and reply with your summary when asked to wrap up.
 6. Change only what the task asks for. Do not edit other files, do not create extra deliverables, and never touch tests, reference or grader directories.
-7. Use only these tools; there are no provider-hosted tools. Explain briefly what you are doing before long tool calls.
+7. Use only these tools; there are no provider-hosted tools. Put independent reads and searches (read_file, view_image, doc_find, clause_find, playbook, MCP reads) in one reply: they run in parallel. Calls that write or run scripts go one after another, in order.
 """
 
 PLANNER = """## Task instruction
@@ -49,7 +49,7 @@ PLANNER = """## Task instruction
 {playbooks}
 
 ## Your job now: plan, do not build
-You are the planner. Read the instruction and the source documents (read_file, view_image, mcp_find). Then:
+You are the planner and you have about {minutes} minutes. Read the instruction and the governing source documents (read_file, view_image, mcp_find, mcp_read), several per reply. Then:
 1. Record each requirement with `ledger(action="add", ...)` when the ledger tool is available. Use `id` (R1, R2, ...), `requirement` (with number and unit), `source` (object with file, page and clause), `hard` (true for pass/fail constraints) and `check` (object with mode "python" or "manual"). For a Python check, set `check.code` to a short harness-side snippet that recomputes the check from the deliverable or inputs and prints `RESULT: met` or `RESULT: violated`. Status starts open.
 2. Source precedence when documents conflict: AHJ/authority letter > addendum/bulletin > RFI response > field directive > issued-for-construction set > bid set > permit set > preliminary. Within one class the latest date or revision wins. Same date with different values: record both, mark the row `open` with the conflict in its evidence, and state the assumption in the final message.
 3. Reply (no tool call) with `plan.md`: the engineering approach, the code clauses and quantities to compute, which playbook(s) apply, the exact deliverable paths and formats, the order of work, and the checks the verifier should run.
@@ -77,7 +77,7 @@ Deliverables (exact paths, exact formats):
 {deliverables}
 
 Order of work:
-1. Skeleton first: within your first few steps, create every deliverable at its exact path with the right structure (sheets, headings, sections, members) and placeholder content. Push mirror files with `push`.
+1. Skeleton first: within your first few steps, create every deliverable at its exact path with the right structure (sheets, headings, sections, members). Push mirror files with `push`. Header-only sheets and TBD text are rejected as unfinished later, so replace all of it.
 2. Then compute: scripts, not mental math. Fill the deliverables with real results, sources and units. Keep a calculation file or notes so each number is traceable.
 3. After each constraint is checked, update its ledger row with status and evidence. Use `note` for facts you will need later.
 4. Re-open every deliverable at the end and confirm it opens and matches the instruction's list.
@@ -85,7 +85,7 @@ When everything is delivered, reply without a tool call: each deliverable, its p
 """
 
 VERIFIER_SYSTEM = SYSTEM_BASE + """
-You are the independent verifier (the one who stamps the work). You did not build it and you must not trust its summary: check the raw sources and the delivered files yourself with read_file, view_image and hpython. Your tools are read-only.
+You are the independent verifier (the one who stamps the work). You did not build it and you must not trust its summary: check the raw sources and the delivered files yourself with read_file, view_image and hpython. Your tools are read-only; `pull` copies a delivered file into the mirror for hpython, and `mcp_read` shows app state.
 """
 
 VERIFIER = """## Task instruction
@@ -93,7 +93,7 @@ VERIFIER = """## Task instruction
 
 {briefing}
 
-## Constraint ledger as left by the builder
+## Hard constraints in the ledger, with the builder's claims
 {ledger}
 
 ## Deliverables expected (exact paths) and what exists
@@ -110,12 +110,12 @@ Check, in this order, quoting file + page/line/cell for each finding:
 Reply without a tool call. If everything holds, reply with exactly `PASS` on the first line followed by one line of evidence per hard constraint. Otherwise reply with `GAPS` on the first line, then a numbered list; each gap names the file (and line/cell/page), what is wrong, and what would fix it. Order by severity: hard-constraint violations first.
 """
 
-SKELETON_DIRECTIVE = """[harness directive] A quarter of the time has passed and no deliverable exists yet at:
+SKELETON_DIRECTIVE = """[harness directive] A third of the time has passed and these deliverables do not all exist yet:
 {deliverables}
 Stop all other work now. Create each deliverable at its exact path with the required structure and placeholder content (and `push` it if it lives in the mirror), confirm with `bash` that each file exists and is non-empty, then continue the build. Do not reply with a summary until this is done.
 """
 
-NOT_DONE = """[harness] Not finished: these deliverables are missing, empty or incomplete in the task container:
+NOT_DONE = """[harness] Not finished: these deliverables are missing, empty, incomplete or still placeholders in the task container:
 {missing}
 Create or push them at exactly those paths; for a register with missing IDs, add one row per missing ID (with status and evidence) rather than dropping it. Confirm with `bash`, then continue. Reply with your summary only after every deliverable exists and is complete.
 """
@@ -123,10 +123,26 @@ Create or push them at exactly those paths; for a register with missing IDs, add
 FIX_ROUND = """[harness] An independent verification found these gaps (fix round {round} of {max_rounds}):
 {gaps}
 {flips}
-Fix each gap in the deliverables themselves, update the matching ledger rows with status and evidence, re-open each file to confirm, then reply with a summary of what changed.
+Fix each gap in the deliverables themselves, update the matching ledger rows with status and evidence, and re-open each file to confirm. Then reply with the complete final summary, which replaces your earlier one: every deliverable and its path, all key results with units, the assumptions, and anything unfinished.
 """
 
 LEDGER_FLIPS = """[harness] Ledger checks were recomputed deterministically (hpython) after your last write; status changes:
 {flips}
 Fix each newly violated requirement in the deliverables, update its ledger row with evidence, then continue.
+"""
+
+GRACE = """[harness] The planned time is over, but these deliverables are not finished:
+{missing}
+You have one extension of about {minutes} minutes. Work only on these files: write the best complete version you can from what you already know, state open assumptions in them, confirm with `bash` that they exist, then reply with your full summary.
+"""
+
+COST_LIMIT = """[harness] The cost budget for this task is used up. Start no new analysis: finish and check the deliverables with what you have, then reply with your full summary.
+"""
+
+READER = """You are a document reader for an engineering team. Answer one question from the files listed, reading them with your tools. Reply without a tool call, in at most 250 words: the facts that answer it, each with its value, unit and location (file, page or sheet, clause or cell), quoted exactly where the wording matters. Mention superseded or conflicting values you see. Say "not found" for anything the files do not contain; never guess.
+
+Files:
+{paths}
+
+Question: {question}
 """

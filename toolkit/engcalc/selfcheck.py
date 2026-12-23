@@ -1,8 +1,12 @@
-"""Deliverable acceptance checks: ``check(path) -> (ok, detail)`` dispatched on file extension."""
+"""Deliverable acceptance checks: ``check(path) -> (ok, detail)`` dispatched on file extension.
+
+``placeholder(path) -> str`` says why a file that opens is still an unfinished skeleton, or "" when it has content.
+"""
 from __future__ import annotations
 
 import json
 import py_compile
+import re
 import tempfile
 import zipfile
 from pathlib import Path
@@ -79,6 +83,80 @@ def _dxf(p: Path):
 
 _HANDLERS = {".zip": _zip, ".xlsx": _xlsx, ".docx": _docx, ".ifc": _ifc, ".py": _py, ".md": _text,
              ".csv": _text, ".json": _text, ".txt": _text, ".pdf": _pdf, ".dxf": _dxf}
+
+
+MIN_WORDS = 12  # a finished memo or calculation has more words than this besides its headings
+_FILLER = re.compile(r"\b(tbd|tbc|todo|placeholder|lorem ipsum|to be (?:completed|added|determined|written|filled)|"
+                     r"coming soon|skeleton)\b", re.I)
+
+
+def _thin(text: str) -> str:
+    """Reason the prose in `text` is a stub, or ""."""
+    filler = _FILLER.findall(text)
+    words = re.findall(r"[A-Za-z0-9][\w.,/%-]*", _FILLER.sub(" ", text))
+    if len(words) < MIN_WORDS:
+        return f"only {len(words)} words of content" + (f" besides {filler[0]!r}" if filler else "")
+    if len(filler) >= 3 and len(words) < 40 * len(filler):
+        return f"{len(filler)} placeholder markers such as {filler[0]!r}"
+    return ""
+
+
+def _ph_xlsx(p: Path) -> str:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(p, read_only=True)
+    try:
+        for ws in wb.worksheets:
+            filled = 0
+            for row in ws.iter_rows(values_only=True):
+                cells = [c for c in row if c is not None and str(c).strip() and not _FILLER.fullmatch(str(c).strip())]
+                filled += bool(cells)
+                if filled > 1 or any(not isinstance(c, str) or c.startswith("=") for c in cells):
+                    return ""  # a second row, a number, a date or a formula: more than a header
+        return "every sheet is empty except a header row"
+    finally:
+        wb.close()
+
+
+def _ph_docx(p: Path) -> str:
+    import docx
+
+    d = docx.Document(str(p))
+    body = [x.text for x in d.paragraphs if not (x.style is not None and x.style.name.lower().startswith(("heading", "title", "toc")))]
+    cells = [c.text for t in d.tables for r in t.rows for c in r.cells]
+    return _thin("\n".join(body + cells))
+
+
+def _ph_pdf(p: Path) -> str:
+    import fitz
+
+    with fitz.open(str(p)) as d:
+        if any(page.get_images() or page.get_drawings() for page in d):
+            return ""
+        return _thin("\n".join(page.get_text() for page in d))
+
+
+def _ph_text(p: Path) -> str:
+    text = p.read_text(encoding="utf-8", errors="replace")
+    if p.suffix.lower() == ".csv":
+        rows = [ln for ln in text.splitlines() if ln.strip(" ,;\t")]
+        return "no rows below the header" if len(rows) < 2 else ""
+    if p.suffix.lower() == ".md":
+        text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    return _thin(text)
+
+
+_PLACEHOLDER = {".xlsx": _ph_xlsx, ".docx": _ph_docx, ".pdf": _ph_pdf, ".md": _ph_text, ".csv": _ph_text}
+
+
+def placeholder(path) -> str:
+    """Why the deliverable at `path` is still a skeleton, or "" (also for types without a test). Never raises."""
+    p = Path(path)
+    h = _PLACEHOLDER.get(p.suffix.lower())
+    try:
+        return h(p) if h else ""
+    except Exception:
+        return ""
 
 
 def check(path) -> tuple[bool, str]:

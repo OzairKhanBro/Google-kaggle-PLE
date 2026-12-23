@@ -51,7 +51,7 @@ async def test_acceptance_checks_every_listed_path(tmp_path):
       "/app/output/data/": "dir 3",
       "/app/output/report.docx": "file 0",
   }), anywhere=True)
-  session.files["/app/output/notes.md"] = b"# notes\nok\n"
+  session.files["/app/output/notes.md"] = b"# notes\n" + b"The footing bears on clay at 2850 psf against a limit of 3000 psf.\n"
   # harness-side check of the xlsx: a real workbook is pulled through read_file
   import openpyxl
 
@@ -185,7 +185,7 @@ async def test_verifier_reads_verdict_tool_call(tmp_path):
   assert gaps.passed is True and gaps.items == []
 
 
-async def test_verifier_input_is_open_hard_slice(tmp_path):
+async def test_verifier_sees_every_hard_row(tmp_path):
   ledger = Ledger(str(tmp_path / "ledger.json"))
   ledger.apply("add", id="H1", text="bearing q <= 3000 psf", hard=True)
   ledger.apply("add", id="H2", text="column size 24x24 in", hard=True, status="met", evidence="calc!B2")
@@ -196,7 +196,8 @@ async def test_verifier_input_is_open_hard_slice(tmp_path):
   await verify.verifier(agent, SimpleNamespace(markdown=lambda: "## B"), ledger, [], time.monotonic() + 600)
   prompt = agent.history.messages[1]["content"]
   assert "bearing q <= 3000 psf" in prompt and "deflection L/360" in prompt
-  assert "24x24" not in prompt and "metric where convenient" not in prompt
+  assert "24x24" in prompt and "| H2 | met |" in prompt, "a row the builder marked met is still checked"
+  assert "builder's own claims" in prompt and "metric where convenient" not in prompt
 
 
 # --- world mode ------------------------------------------------------------------------------------

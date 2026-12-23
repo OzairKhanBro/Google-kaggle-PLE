@@ -3,7 +3,7 @@
 `Budget(total_sec, start, cfg)` maps the spec's time shares (`cfg.share_*`)
 onto `time.monotonic()` deadlines. Every deadline is capped at
 `final_deadline = start + total - margin`, where Finalize starts; the margin
-is `cfg.finish_margin_sec` (300 s) clamped to `MAX_MARGIN_FRAC` of the total
+is `cfg.finish_margin_sec` (180 s) clamped to `MAX_MARGIN_FRAC` of the total
 so short tasks keep most of their time, and never below `MIN_MARGIN_SEC`
 unless that would take more than `MAX_FLOOR_FRAC` of a very short budget.
 `clock` defaults to `time.monotonic`; tests pass a controllable one.
@@ -12,6 +12,9 @@ Fix-round guard (spec 3.1 rev 2026-12-03): a Fix+Verify round may start only
 while `left_sec() >= max(min_fix_share * total, measured_round_sec) +
 finish_margin_sec`, where the measurement is the previous round's cost
 (`record_round`) unless the caller passes one.
+
+Soft limit: `total_sec` is the budget the phases are planned on; `hard_sec`
+(the task's own timeout) may be longer, and `extend()` moves the end towards it.
 """
 
 from __future__ import annotations
@@ -28,16 +31,17 @@ class Budget:
   """Deadlines for the phases of a task, all in `time.monotonic()` seconds."""
 
   def __init__(self, total_sec: float, start: float | None = None, cfg: Any = None,
-               clock: Callable[[], float] | None = None):
+               clock: Callable[[], float] | None = None, hard_sec: float | None = None):
     self.clock = clock or time.monotonic
     self.total = float(total_sec)
     self.start = self.clock() if start is None else float(start)
     self.cfg = cfg
-    margin = float(getattr(cfg, "finish_margin_sec", 300) or 300)
+    margin = float(getattr(cfg, "finish_margin_sec", 180) or 180)
     floor = min(MIN_MARGIN_SEC, MAX_FLOOR_FRAC * self.total)
     self.margin_sec = max(floor, min(margin, MAX_MARGIN_FRAC * self.total))
     self.final_deadline = self.start + self.total - self.margin_sec
     self.end = self.start + self.total
+    self.hard_end = self.start + max(self.total, float(hard_sec or 0.0))
     self.last_round_sec: float | None = None  # cost of the last Fix+Verify round (`record_round`)
 
   def elapsed_sec(self) -> float:
@@ -62,6 +66,13 @@ class Budget:
     """`now + seconds`, never past `final_deadline`."""
     return min(self.clock() + seconds, self.final_deadline)
 
+  def extend(self, seconds: float) -> float:
+    """Moves the end (and Finalize) later by up to `seconds`, never past the hard end; returns the grant."""
+    grant = max(0.0, min(float(seconds), self.hard_end - self.end))
+    self.end += grant
+    self.final_deadline += grant
+    return grant
+
   def record_round(self, sec: float) -> None:
     """Stores the measured cost of the Fix+Verify round that just ended."""
     self.last_round_sec = max(0.0, float(sec))
@@ -73,7 +84,7 @@ class Budget:
       measured_round_sec: Cost of the previous Fix+Verify round; defaults to
         the last `record_round` value (0 when no round has run yet).
     """
-    share = float(getattr(self.cfg, "min_fix_share", 0.15) or 0.15)
+    share = float(getattr(self.cfg, "min_fix_share", 0.10) or 0.10)
     measured = self.last_round_sec if measured_round_sec is None else float(measured_round_sec)
     need = max(share * self.total, measured or 0.0) + self.margin_sec
     return self.left_sec() >= need and self.clock() < self.final_deadline

@@ -16,7 +16,7 @@ from stamp.config import Config
 from stamp.llm import LLM
 from tests.fakes import FakeSession, write_script
 
-TOTAL = 21600.0
+TOTAL = 3600.0  # the soft limit
 INSTRUCTION = "Design the footing. Save the calc to /app/output/calc.xlsx and the memo to /app/output/memo.md."
 DELIVERABLES = ["/app/output/calc.xlsx", "/app/output/memo.md"]
 
@@ -124,7 +124,7 @@ async def test_full_pipeline_runs_all_phases(tmp_path):
   assert "met" in fm and "violated" in fm
 
 
-async def test_skeleton_directive_injected_when_missing_at_25pct(tmp_path):
+async def test_skeleton_directive_injected_when_missing_at_gate(tmp_path):
   session, llm, clock, calls, kw = make(
       tmp_path,
       [
@@ -134,12 +134,12 @@ async def test_skeleton_directive_injected_when_missing_at_25pct(tmp_path):
               "path": "/app/output/memo.md", "content": "placeholder"}}]},
           {"text": "done"},
       ],
-      accept=[False, True, True],  # the 25% probe says missing; later checks pass
+      accept=[False, True, True],  # the gate probe says missing; later checks pass
   )
 
   async def exec_advances(command, timeout_sec=120):
     session.execs.append(command)
-    clock["t"] = clock["start"] + 0.26 * TOTAL  # the `ls` lands us past the 25% mark
+    clock["t"] = clock["start"] + 0.36 * TOTAL  # the `ls` lands us past the gate
     return {"exit_code": 0, "output": "", "truncated": False, "timed_out": False}
 
   session.exec = exec_advances
@@ -157,7 +157,7 @@ async def test_skeleton_directive_injected_when_missing_at_25pct(tmp_path):
   assert calls["accept"][0] == DELIVERABLES
 
 
-async def test_no_directive_when_deliverable_exists_at_25pct(tmp_path):
+async def test_no_directive_when_deliverable_exists_at_gate(tmp_path):
   session, llm, clock, calls, kw = make(
       tmp_path,
       [{"text": "plan"},
@@ -168,7 +168,7 @@ async def test_no_directive_when_deliverable_exists_at_25pct(tmp_path):
 
   async def exec_advances(command, timeout_sec=120):
     session.execs.append(command)
-    clock["t"] = clock["start"] + 0.30 * TOTAL
+    clock["t"] = clock["start"] + 0.40 * TOTAL
     return {"exit_code": 0, "output": "", "truncated": False, "timed_out": False}
 
   session.exec = exec_advances
@@ -214,7 +214,7 @@ async def test_done_with_missing_deliverable_is_rejected(tmp_path):
        {"text": "", "tool_calls": [{"name": "write_file", "arguments": {
            "path": "/app/output/calc.xlsx", "content": "x"}}]},
        {"text": "Really done."}],
-      accept=[False, True, True],  # done-check: missing, then ok; finalize ok (the 25% gate never fires here)
+      accept=[False, True, True],  # done-check: missing, then ok; finalize ok (the gate never fires here)
   )
   state = await orchestrator.run(session, **kw)
   build = phase_calls(llm, "build")
@@ -471,7 +471,7 @@ async def test_recompute_without_write_does_not_bounce_to_builder(tmp_path):
 
 
 async def test_fix_round_guard_uses_measured_cost_in_orchestrator(tmp_path):
-  """Round cost 27%: with 19% left the floor (15% + margin) would allow a third round; the measured cost refuses it."""
+  """Round cost 27%: with 19% left the floor (10% + margin) would allow a third round; the measured cost refuses it."""
   cfg = Config(fake_llm=True, max_fix_rounds=5)
   session, llm, clock, calls, kw = make(
       tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "fix 1"}, {"text": "fix 2"}, {"text": "fix 3?"}],
@@ -500,7 +500,7 @@ async def test_geometry_kind_shortens_plan_and_extends_build(tmp_path):
   kw["recon"] = recon
   state = await orchestrator.run(session, **kw)
   assert state.kind == "geometry"
-  assert state.shares["plan"] == 0.05 and state.shares["build_until"] == 0.65
+  assert state.shares["plan"] == 0.08 and state.shares["build_until"] == 0.65
   # an explicit override wins
   cfg = Config(fake_llm=True, share_plan=0.10)
   session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}], cfg=cfg)
@@ -510,8 +510,8 @@ async def test_geometry_kind_shortens_plan_and_extends_build(tmp_path):
   # blind keeps the config shares
   session, llm, clock, calls, kw = make(tmp_path, [{"text": "plan"}, {"text": "done"}])
   state = await orchestrator.run(session, **kw)
-  assert state.kind == "blind" and state.shares == {"plan": 0.08, "skeleton_by": 0.20, "build_until": 0.60,
-                                                    "verify": 0.12}
+  assert state.kind == "blind" and state.shares == {"plan": 0.12, "skeleton_by": 0.30, "build_until": 0.60,
+                                                    "verify": 0.10}
 
 
 async def test_geometry_kind_gets_sculta_language_card(tmp_path, monkeypatch):

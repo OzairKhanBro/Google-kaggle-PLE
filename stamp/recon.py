@@ -455,15 +455,15 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
   """
   del task  # everything needed is on the session
   workdir = str(getattr(session, "workdir", None) or "/")
-  python, packages, has_pip = await probe_python(session)
-  tree = await probe_tree(session, workdir)
+  (python, packages, has_pip), tree, arch = await asyncio.gather(
+      probe_python(session), probe_tree(session, workdir), probe_arch(session))
   total_mb = round(sum(s for _, s, _ in tree) / 2**20, 2)
   instruction = str(getattr(session, "instruction", "") or "")
   wanted = deliverables(instruction, (p for p, _, _ in tree), workdir)
   briefing = Briefing(python, packages, has_pip, tree, wanted, None, total_mb, True)
   briefing.kind = classify_kind(instruction, wanted, getattr(session, "mcp_servers", None))
   briefing.discipline_hint = discipline_hint(instruction)
-  briefing.arch = await probe_arch(session)  # before the gather: inject picks binaries by arch
+  briefing.arch = arch  # inject picks binaries by arch
   sem = asyncio.Semaphore(CONCURRENCY)
 
   async def bounded(name: str, coro: Any, default: Any) -> Any:

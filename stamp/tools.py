@@ -8,7 +8,9 @@ container (`session.exec` / `read_file` / `write_file`), harness-side
 is forced into `workdir`; long outputs are middle-cut and the full text spilled
 to `cfg.out_dir` (`/tmp/stamp/out/<n>.txt`).
 
-Roles: `ro` (read-only subset for the verifier) and `rw` (everything).
+Roles: `ro` (read-only subset for the planner and verifier), `reader` (documents
+only) and `rw` (everything). `mcp_read` lets the read-only roles call MCP tools
+that only read.
 `ledger`/`note` call `Toolbox.hooks["ledger"|"note"]` when the orchestrator
 has installed them, else report "unavailable". Workspace mirror (`push`,
 `pull`, `ws.local`) is a `Protocol` implemented in the recon task.
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -39,8 +42,17 @@ DEADLINE_MARGIN = 30  # seconds kept back from any tool timeout
 OUTPUT_BYTES = 8 * 1024**2
 STRUCTURED_BYTES = 50 * 1024**2
 MCP_TOP = 10
-RO_TOOLS = ("read_file", "view_image", "hpython", "mcp_find", "doc_find", "doc_neighbors", "playbook", "clause_find", "ledger", "note")
-RW_ONLY = ("bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call")
+RO_TOOLS = ("read_file", "view_image", "hpython", "pull", "mcp_find", "mcp_read", "doc_find", "doc_neighbors", "playbook",
+            "clause_find", "ledger", "note")
+RW_ONLY = ("bash", "python", "write_file", "edit_file", "push", "mcp_call")
+READER_TOOLS = ("read_file", "view_image", "hpython", "doc_find", "doc_neighbors")  # role "reader": `read_docs` sub-agents
+MUTATING = frozenset({"bash", "python", "write_file", "edit_file", "push", "mcp_call"})  # may change container files
+# Verbs in MCP tool names. A tool with neither an annotation nor one of these is treated as neither read nor write.
+MCP_WRITE_VERBS = frozenset("""add append apply approve archive assign cancel close complete copy create delete draft edit
+  execute export fill format import insert merge modify move post publish put remove rename replace reply run save schedule
+  send set submit update upload write""".split())
+MCP_READ_VERBS = frozenset("""check count describe download fetch find get inspect list lookup open preview query read
+  search show summarize view""".split())
 _WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -103,7 +115,9 @@ class Toolbox:
     self.out_dir = str(getattr(cfg, "out_dir", "") or DEFAULT_OUT_DIR)
     self.ws_root = str(getattr(cfg, "ws_root", "") or DEFAULT_WS_ROOT)
     self._spill_n = 0
-    self.mcp_writes = 0  # MCP tool calls that returned without error (world-mode acceptance, A7)
+    self.mcp_writes = 0  # MCP calls that may have changed app state (world-mode acceptance, A7)
+    self._epoch = 0  # bumped by every tool that may change container files (mirror freshness)
+    self._fresh: dict[str, tuple[int, str]] = {}  # path -> (epoch, mirror state) from `_mirror_state`
     self._catalog: list[dict[str, Any]] | None = None
     self._clients: dict[str, Any] = {}
     self.docgraph: Any = None  # `stamp.docgraph.DocGraph`; loaded lazily from <out_dir>/docgraph.json
@@ -113,7 +127,7 @@ class Toolbox:
         "view_image": self.view_image, "push": self.push, "pull": self.pull,
         "mcp_find": self.mcp_find, "mcp_call": self.mcp_call, "playbook": self.playbook,
         "clause_find": self.clause_find, "doc_find": self.doc_find, "doc_neighbors": self.doc_neighbors,
-        "ledger": self.ledger, "note": self.note,
+        "ledger": self.ledger, "note": self.note, "mcp_read": self.mcp_read, "read_docs": self.read_docs,
     }
 
   # --- registry -----------------------------------------------------------------
@@ -122,9 +136,12 @@ class Toolbox:
     """Function-tool schemas for `role` (`"ro"` or `"rw"`, or a set of roles)."""
     roles = {role} if isinstance(role, str) else set(role)
     rw = "rw" in roles
-    names = list(RO_TOOLS) + (list(RW_ONLY) if rw else [])
+    names = list(READER_TOOLS) if "reader" in roles else list(RO_TOOLS) + (list(RW_ONLY) if rw else [])
+    if getattr(self.cfg, "readers", False) and "reader" not in roles:
+      names.append("read_docs")
     order = ["bash", "python", "hpython", "read_file", "write_file", "edit_file", "view_image",
-             "push", "pull", "mcp_find", "mcp_call", "doc_find", "doc_neighbors", "playbook", "clause_find", "ledger", "note"]
+             "push", "pull", "mcp_find", "mcp_read", "mcp_call", "doc_find", "doc_neighbors", "read_docs", "playbook",
+             "clause_find", "ledger", "note"]
     all_schemas = self._schemas(readonly=not rw)
     return [all_schemas[n] for n in order if n in names]
 
@@ -164,6 +181,17 @@ class Toolbox:
                        "their input schemas.", {"query": _STR}, ["query"]),
         "mcp_call": _s("mcp_call", "Call an MCP tool (server and tool names from mcp_find).",
                        {"server": _STR, "tool": _STR, "arguments": {"type": "object"}}, ["server", "tool"]),
+        "mcp_read": _s("mcp_read", "Call an MCP tool that only reads (list, get, search, open...); several can run in "
+                       "one reply. Tools that change anything are refused.",
+                       {"server": _STR, "tool": _STR, "arguments": {"type": "object"}}, ["server", "tool"]),
+        "read_docs": _s("read_docs", "Send up to 4 independent reading questions to parallel read-only assistants and get "
+                        "short cited findings back, so long documents stay out of your context. For locating and extracting "
+                        "facts only; read a governing clause or value yourself before relying on it.",
+                        {"tasks": {"type": "array", "maxItems": 4, "items": {"type": "object", "properties": {
+                            "question": {"type": "string", "description": "one self-contained question, with the units or "
+                                         "format wanted"},
+                            "paths": {"type": "array", "items": _STR, "description": "files to read"}},
+                            "required": ["question", "paths"]}}}, ["tasks"]),
         "doc_find": _s("doc_find", "Search the document graph built over the input set (sheet refs such as "
                        "S-201 or detail 3/A-501, code clauses such as ASCE 7 \u00a712.8 or NEC 310.16, grid labels, "
                        "equipment tags such as AHU-1, headings, words). Returns file, page, bbox and snippet per hit "
@@ -184,14 +212,15 @@ class Toolbox:
                           "clause, call the engcalc function and read the playbook.",
                           {"topic": _STR}, ["topic"]),
         "ledger": _s("ledger", "Add or update a constraint row. action: add|update|list; status: "
-                     "open|met|violated|n/a; evidence: how it was checked.",
+                     "open|met|violated|n/a; evidence: how it was checked (needed to mark a hard row met). After "
+                     "planning, what a hard row demands changes only with a `reason` citing the source.",
                      {"action": _STR, "id": _STR, "requirement": _STR, "text": _STR,
                       "kind": {"type": "string", "enum": ["numeric", "presence", "clause", "scope"]},
                       "hard": {"type": "boolean"}, "required": _STR, "provided": _STR, "unit": _STR,
                       "source": {"type": "object", "properties": {"file": _STR, "page": _STR, "clause": _STR}},
                       "check": {"type": "object", "properties": {
                           "mode": {"type": "string", "enum": ["python", "manual", "n/a"]}, "code": _STR}},
-                      "check_code": _STR, "status": _STR, "evidence": _STR, "deliverable": _STR},
+                      "check_code": _STR, "status": _STR, "evidence": _STR, "deliverable": _STR, "reason": _STR},
                      ["action"]),
         "note": _s("note", "Save a durable note that survives context compaction.", {"text": _STR}, ["text"]),
     }
@@ -208,7 +237,11 @@ class Toolbox:
     if not isinstance(args, dict):
       return ToolResult("error: arguments must be a JSON object")
     try:
-      return await handler(**args, _deadline=deadline)
+      try:
+        return await handler(**args, _deadline=deadline)
+      finally:
+        if name in MUTATING:
+          self._epoch += 1
     except TypeError as exc:
       return ToolResult(f"error: bad arguments for {name}: {exc}")
     except (taskbridge.Cancelled, asyncio.CancelledError):
@@ -246,13 +279,45 @@ class Toolbox:
       raise PermissionError(f"writes are limited to the workdir, $HOME and /tmp: {full}")
     return full
 
-  async def _local_copy(self, full: str) -> tuple[str, bool]:
-    """Local path for `full`: the mirror, else a temp copy (flag says to delete)."""
+  async def _local_copy(self, full: str) -> tuple[str, bool, str]:
+    """`(local path, delete it afterwards, note)` holding what the task container has at `full`.
+
+    The mirror copy is used only while it matches the container; when they differ the container wins
+    and the note says so (the mirror may hold unpushed work, so it is never overwritten here).
+    """
     local = self.ws.local(full) if self.ws is not None else None
     if local and os.path.exists(local):
-      return local, False
+      state = await self._mirror_state(full, local)
+      if state == "same":
+        return local, False, ""
+      if state == "missing":
+        return local, False, "[mirror copy: this file is not in the task container yet; `push` it]\n"
+      try:
+        data = await self.session.read_file(full)
+      except taskbridge.TaskError:  # over the 10 MB read limit
+        return local, False, "[mirror copy: the task container has a different version; `pull` it first]\n"
+      return (tools_docs.temp_copy(data, Path(full).suffix.lower()), True,
+              "[task-container version; the mirror copy differs: `push` to publish yours or `pull` to refresh it]\n")
     data = await self.session.read_file(full)
-    return tools_docs.temp_copy(data, Path(full).suffix.lower()), True
+    return tools_docs.temp_copy(data, Path(full).suffix.lower()), True, ""
+
+  async def _mirror_state(self, full: str, local: str) -> str:
+    """"same", "differs" or "missing" (no container file); "same" when the probe gives no answer."""
+    stat = os.stat(local)
+    key = f"{full}|{stat.st_mtime_ns}|{stat.st_size}"
+    known = self._fresh.get(key)
+    if known is not None and known[0] == self._epoch:
+      return known[1]
+    epoch = self._epoch
+    result = await self.session.exec(f"if [ -f {sq(full)} ]; then sha256sum {sq(full)}; else echo STAMP_ABSENT; fi", timeout_sec=60)
+    out = str(result.get("output") or "")
+    remote = re.search(r"\b[0-9a-f]{64}\b", out)
+    if remote:
+      state = "same" if remote.group(0) == await asyncio.to_thread(_sha256, local) else "differs"
+    else:
+      state = "missing" if "STAMP_ABSENT" in out else "same"
+    self._fresh[key] = (epoch, state)
+    return state
 
   @staticmethod
   def _exec_text(result: dict[str, Any]) -> str:
@@ -343,11 +408,11 @@ class Toolbox:
     return ToolResult(self._truncate(head + body))
 
   async def _structured(self, full: str) -> str:
-    local, temp = await self._local_copy(full)
+    local, temp, note = await self._local_copy(full)
     try:
       if os.path.getsize(local) > STRUCTURED_BYTES:
         return "[file exceeds the structured read limit; use hpython to inspect selected records]"
-      return tools_docs.summarize(local)
+      return note + tools_docs.summarize(local)
     except Exception as exc:  # pylint: disable=broad-except
       with open(local, "rb") as fh:
         raw = fh.read(min(OUTPUT_BYTES, 2 * self.cfg.result_chars))
@@ -383,7 +448,7 @@ class Toolbox:
     ext = Path(full).suffix.lower()
     if ext != ".pdf" and ext not in tools_docs.IMAGE_EXT:
       return ToolResult(f"error: view_image handles .pdf and raster images, not {ext or 'this file'}")
-    local, temp = await self._local_copy(full)
+    local, temp, note = await self._local_copy(full)
     try:
       if not getattr(self.cfg, "vision_ok", True):
         text = "vision unavailable (the model endpoint rejects images)"
@@ -392,7 +457,7 @@ class Toolbox:
         return ToolResult(self._truncate(text))
       png = tools_docs.render(local, int(page or 1), zoom_box)
       where = f"{full}" + (f" page {page}" if ext == ".pdf" else "") + (f" zoom {list(zoom_box)}" if zoom_box else "")
-      return ToolResult(f"image of {where} ({len(png)} bytes PNG)", [png])
+      return ToolResult(f"{note}image of {where} ({len(png)} bytes PNG)", [png])
     finally:
       if temp:
         os.unlink(local)
@@ -470,9 +535,34 @@ class Toolbox:
       body = json.dumps(result, default=str)
     if isinstance(result, dict) and result.get("isError"):
       body = "error: MCP tool reported an error:\n" + body
-    else:
+    elif await self._mcp_effect(server, tool) == "write":
       self.mcp_writes += 1
     return ToolResult(self._truncate(body))
+
+  async def mcp_read(self, server: str, tool: str, arguments: dict[str, Any] | None = None,
+                     *, _deadline: float) -> ToolResult:
+    if await self._mcp_effect(server, tool) != "read":
+      return ToolResult(f"error: {tool} is not known to be read-only; mcp_read only calls tools that read")
+    return await self.mcp_call(server, tool, arguments, _deadline=_deadline)
+
+  async def _mcp_effect(self, server: str, tool: str) -> str:
+    """"read", "write" or "unknown", from the tool's `readOnlyHint` annotation, else the verbs in its name."""
+    entry = next((t for t in self._catalog or [] if t.get("name") == tool and t.get("server") == server), {})
+    hints = entry.get("annotations") if isinstance(entry.get("annotations"), dict) else {}
+    if isinstance(hints.get("readOnlyHint"), bool):
+      return "read" if hints["readOnlyHint"] else "write"
+    words = set(_WORD.findall(re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(tool)).lower()))
+    if words & MCP_WRITE_VERBS:
+      return "write"
+    return "read" if words & MCP_READ_VERBS else "unknown"
+
+  async def read_docs(self, tasks: list[dict[str, Any]], *, _deadline: float) -> ToolResult:
+    hook = self.hooks.get("read_docs")
+    if hook is None:
+      return ToolResult("read_docs unavailable in this phase; use read_file")
+    if not isinstance(tasks, list) or not tasks or not all(isinstance(t, dict) and t.get("question") for t in tasks):
+      return ToolResult("error: tasks must be a list of {question, paths}")
+    return ToolResult(self._truncate(await hook(tasks[:4], _deadline)))
 
   # --- playbook / hooks -----------------------------------------------------------
 
@@ -556,6 +646,11 @@ class Toolbox:
     if hook is None:
       return ToolResult("note unavailable in this phase")
     return ToolResult(str(hook(str(text))))
+
+
+def _sha256(path: str) -> str:
+  with open(path, "rb") as fh:
+    return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def _parse_args(raw: str) -> Any:

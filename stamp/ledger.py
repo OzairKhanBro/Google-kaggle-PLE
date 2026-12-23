@@ -11,10 +11,16 @@ feeds prompts, compaction and the final message; `open_hard()` is the
 verifier's input slice; `recompute(toolbox)` re-runs each python check
 through the `hpython` tool and flips statuses from the printed
 `RESULT: met|violated` line; `to_register_xlsx(path)` delegates to B1.
+
+After planning the orchestrator calls `lock()`: from then on what a hard row
+demands (`PROTECTED`) changes only through `update` with a `reason`, a hard
+row needs evidence to become `met`, and `n/a` needs a reason. Every such
+change, and every replaced check, is kept in `amendments` for the verifier.
 """
 
 from __future__ import annotations
 
+import asyncio
 import datetime as _dt
 import json
 import os
@@ -27,6 +33,8 @@ from stamp.taskbridge import Cancelled
 CHECKS = CHECK_MODES
 RESULT_RE = re.compile(r"RESULT:\s*(met|violated|n/a)", re.I)
 CHECK_TIMEOUT = 120
+CHECK_PARALLEL = 2  # the serve container has 2 CPUs
+PROTECTED = ("requirement", "kind", "hard", "source", "required", "unit")  # what a hard row demands
 _EDITABLE = ("requirement", "kind", "hard", "source", "required", "provided", "unit", "check", "check_code",
              "status", "evidence", "deliverable")
 
@@ -38,6 +46,8 @@ class Ledger:
     self.path = path
     self.rows: list[Requirement] = []
     self.listeners: list[Callable[[], None]] = []
+    self.locked = False
+    self.amendments: dict[str, list[str]] = {}  # row id -> changes to a locked hard row
     if os.path.exists(path):
       try:
         with open(path, encoding="utf-8") as fh:
@@ -95,9 +105,35 @@ class Ledger:
     elif kw.get("check_code") is not None and not (isinstance(kw.get("check"), dict) and "code" in kw["check"]):
       merged["check"]["code"] = kw["check_code"]
     new = Requirement.from_dict(merged)
+    if self.locked and row.hard:
+      refused = self._guard(row, new, str(kw.get("reason") or "").strip())
+      if refused:
+        return refused
     self.rows[self.rows.index(row)] = new
     self._changed()
     return f"{row_id} -> {new.status}" + (f" ({new.evidence[:120]})" if new.evidence else "")
+
+  def lock(self) -> None:
+    """Freezes what the hard rows demand (called once the plan is done)."""
+    self.locked = True
+
+  def _guard(self, old: Requirement, new: Requirement, reason: str) -> str:
+    """Error text when an update of a locked hard row is refused, else "" (the change is recorded)."""
+    before, after = old.to_dict(), new.to_dict()
+    changed = [k for k in PROTECTED if before[k] != after[k]]
+    if new.status == "n/a" and old.status != "n/a":
+      changed.append("status")
+    if changed and not reason:
+      return (f"error: {old.id} is a locked hard constraint; {', '.join(changed)} cannot be changed. If the plan misread "
+              "the source, repeat the update with `reason` naming the file, page or clause that shows it.")
+    if new.status == "met" and old.status != "met" and not new.evidence.strip():
+      return f"error: {old.id} is a hard constraint; give `evidence` (value, limit and where it was computed) to mark it met"
+    notes = [f"{k}: {before[k]!r} -> {after[k]!r} (reason: {reason})" for k in changed]
+    if old.check.get("code") and old.check.get("code") != new.check.get("code"):
+      notes.append("the check code was replaced after planning")
+    if notes:
+      self.amendments.setdefault(old.id, []).extend(notes)
+    return ""
 
   def _changed(self) -> None:
     self.save()
@@ -124,7 +160,7 @@ class Ledger:
     return [r.id for r in self.rows if r.hard and r.status == "violated"]
 
   def open_hard(self) -> list[Requirement]:
-    """Hard rows still open or violated: the verifier's input slice (spec section 4)."""
+    """Hard rows still open or violated."""
     return [r for r in self.rows if r.hard and r.status in ("open", "violated")]
 
   def summary_md(self) -> str:
@@ -152,29 +188,40 @@ class Ledger:
     """Re-runs every `check.mode == "python"` row's `check.code` via `hpython`.
 
     The code must print `RESULT: met` or `RESULT: violated`; anything else
-    leaves the status alone and records the check as inconclusive.
+    records the check as inconclusive, and a `met` row goes back to `open`
+    (a crashed check proves nothing). `CHECK_PARALLEL` checks run at a time.
     Returns one line per status flip.
     """
     import time
 
+    sem = asyncio.Semaphore(CHECK_PARALLEL)
+
+    async def run(row: Requirement) -> str | None:
+      async with sem:
+        if deadline is not None and deadline - time.monotonic() < 5:
+          return None
+        try:
+          result = await toolbox.call("hpython", {"code": row.check["code"], "timeout_sec": CHECK_TIMEOUT},
+                                      deadline if deadline is not None else time.monotonic() + CHECK_TIMEOUT)
+          return getattr(result, "text", str(result))
+        except Cancelled:
+          raise
+        except Exception as exc:  # pylint: disable=broad-except
+          return f"error: {type(exc).__name__}: {exc}"
+
     flips: list[str] = []
-    for row in self.rows:
-      if row.check.get("mode") != "python" or not row.check.get("code"):
+    rows = [r for r in self.rows if r.check.get("mode") == "python" and r.check.get("code")]
+    texts = await asyncio.gather(*(run(r) for r in rows))
+    for row, text in zip(rows, texts):
+      if text is None:
         continue
-      if deadline is not None and deadline - time.monotonic() < 5:
-        break
-      try:
-        result = await toolbox.call("hpython", {"code": row.check["code"], "timeout_sec": CHECK_TIMEOUT},
-                                    deadline if deadline is not None else time.monotonic() + CHECK_TIMEOUT)
-        text = getattr(result, "text", str(result))
-      except Cancelled:
-        raise
-      except Exception as exc:  # pylint: disable=broad-except
-        text = f"error: {type(exc).__name__}: {exc}"
       row.check["last_run"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
       match = RESULT_RE.search(text)
       if match is None:
         row.evidence = f"check inconclusive: {text.strip()[-200:]}"
+        if row.status == "met":
+          flips.append(f"{row.id}: met -> open (its check did not finish: {text.strip()[-120:]})")
+          row.status = "open"
         continue
       new = match.group(1).lower()
       if new != row.status:

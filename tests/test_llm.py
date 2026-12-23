@@ -63,9 +63,9 @@ def test_config_defaults_and_env(monkeypatch):
   assert cfg.max_output_tokens == 32000
   assert cfg.compact_at_tokens == 180000 and cfg.hard_compact_at == 400000
   assert cfg.result_chars == 20000
-  assert (cfg.share_plan, cfg.share_skeleton_by, cfg.share_build_until) == (0.08, 0.20, 0.60)
-  assert (cfg.share_verify, cfg.min_fix_share) == (0.12, 0.15)
-  assert cfg.finish_margin_sec == 300
+  assert (cfg.share_plan, cfg.share_skeleton_by, cfg.share_build_until) == (0.12, 0.30, 0.60)
+  assert (cfg.share_verify, cfg.min_fix_share) == (0.10, 0.10)
+  assert cfg.finish_margin_sec == 180
   assert cfg.vision == "auto" and cfg.mirror_max_mb == 400
   assert cfg.fake_llm is False
 
@@ -210,6 +210,26 @@ async def test_retries_exhausted_raises():
   with pytest.raises(openai.APIStatusError):
     await chat(llm)
   assert len(client.calls) == 3  # first try + two waits
+
+
+async def test_outage_is_waited_out_until_the_deadline(monkeypatch):
+  """With a deadline the call outlives the fixed waits; when time runs out it is a cut-off, not a crash."""
+  import time
+
+  from stamp import llm as llm_mod
+
+  monkeypatch.setattr(llm_mod, "OUTAGE_WAIT", 0)
+  llm, _, client = make(outcomes=[api_error(429, "x")] * 9 + [chunks(text="back")])
+  llm.waits = (0, 0)
+  reply = await llm.chat([{"role": "user", "content": "x"}], [], effort="low", max_output_tokens=10,
+                         deadline=time.monotonic() + 60)
+  assert reply.text == "back" and len(client.calls) == 10
+  monkeypatch.setattr(llm_mod, "OUTAGE_WAIT", 60)
+  llm, _, client = make(outcomes=[api_error(503, "x")] * 5)
+  llm.waits = ()
+  with pytest.raises(llm_mod.CutOff):
+    await llm.chat([{"role": "user", "content": "x"}], [], effort="low", max_output_tokens=10,
+                   deadline=time.monotonic() + 30)
 
 
 async def test_400_not_retried():

@@ -30,6 +30,12 @@ Hard rules live here, not in prompts:
   verifier returns PASS, or when no time is left for another round;
 - a Fix+Verify round starts only while `Budget.can_start_fix_round(last
   measured round)` holds;
+- T is the soft limit `cfg.max_total_sec` (1 h), capped by the task timeout.
+  When it arrives with a deliverable missing or unfinished, the run is extended
+  once by `cfg.soft_grace_sec` to finish the files;
+- past `cfg.max_cost_usd` the builder is told to finish and no new round starts;
+- deliverables are copied aside before a Fix round, and a file the round broke
+  is put back;
 - every phase deadline is capped at `Budget.final_deadline` (T - margin);
   Finalize is deterministic (acceptance, `pkill -f /tmp/stamp`, summary);
 - `session.final_message` is refreshed after every node, and on
@@ -55,7 +61,7 @@ from stamp.budget import Budget
 from stamp.config import Config
 from stamp.context import History
 from stamp.graph import (  # noqa: F401  (GRAPH, Edge, Guard, State, graph_edges re-exported for figures/tests)
-    GRAPH, MIN_VERIFY_SEC, Edge, Guard, State, _missing, g_done_rejected, g_fix, g_flips_to_builder, g_skeleton_gate,
+    GRAPH, MIN_VERIFY_SEC, Edge, Guard, State, _missing, deliverables_exist, g_done_rejected, g_fix, g_flips_to_builder, g_skeleton_gate,
     graph_edges, kind_shares, next_node, only_incomplete,
 )
 from stamp.ledger import Ledger
@@ -65,7 +71,13 @@ from stamp.tools import Toolbox
 DEFAULT_TOTAL_SEC = 3600.0
 BUILD_PHASES = {"skeleton", "build", "fix"}
 MIN_FIX_SEC = 120.0
-SUMMARY_CHARS = 6000
+EARLIER_SUMMARY = "\n\nEarlier summary (where the two differ, the text above is current):\n"
+MIN_GRACE_SEC = 120.0  # a shorter extension is not worth a builder turn
+SUMMARY_CHARS = 12000
+KEEP_DIR = "/tmp/stamp-keep"  # task-container copies of the deliverables, taken before a Fix round
+KEEP_MAX_MB = 200
+READER_SEC = 300.0
+READER_CHARS = 2500
 WRITE_TOOLS = ("write_file", "edit_file", "push")
 CODE_TOOLS = ("bash", "python", "hpython")
 DELIVERABLE_EXT = (".zip", ".xlsx", ".docx", ".md", ".py", ".ifc", ".csv", ".json", ".pdf", ".dxf", ".txt")
@@ -238,7 +250,8 @@ class Orchestrator:
     self.snapshot = snapshot if snapshot is not None else _import("stamp.verify", "snapshot")
     self.verifier = verifier if verifier is not None else _import("stamp.verify", "verifier")
     self.llm = llm if llm is not None else LLM(cfg, session)
-    self.budget = Budget(_total_sec(session, cap=cfg.max_total_sec), cfg=cfg, clock=self.clock)
+    self.budget = Budget(_total_sec(session, cap=cfg.max_total_sec), cfg=cfg, clock=self.clock,
+                         hard_sec=_total_sec(session))
     self.state = Run()
     self.ledger = Ledger(os.path.join(cfg.out_dir, "ledger.json"))
     self.state.ledger = self.ledger
@@ -251,6 +264,9 @@ class Orchestrator:
     self.histories: list[History] = []
     self.caveats = self.state.caveats
     self.gate_checked = False
+    self.cost_warned = False
+    self.graced = False
+    self.kept: dict[int, str] | None = None  # deliverable index -> acceptance status when it was copied aside
     self.builder: Agent | None = None
     self.last_flips: list[str] = []
     self.pending: str | None = None  # next harness message for the builder
@@ -293,11 +309,43 @@ class Orchestrator:
     while node != "done":
       self.state.path.append(node)
       await self.nodes[node]()
+      self.st.over_cost = self._over_cost()
+      self.st.grace_ready = await self._grace_ready(node)
       target = next_node(node, self.st)
-      if node == "recompute" and target == "build":
+      if self.st.grace_ready:
+        await self._start_grace()
+      elif node == "recompute" and target == "build":
         self.st.feedback_rounds += 1
       node = target
     self.state.path.append("done")
+
+  # --- soft limits -------------------------------------------------------------------
+
+  async def _grace_ready(self, node: str) -> bool:
+    """True once, when the soft limit is reached with an unfinished deliverable and the task has time left."""
+    if (self.graced or node not in ("skeleton", "build", "recompute", "fix") or not self.st.time_cut()
+        or self.cfg.soft_grace_sec <= 0 or self.budget.hard_end - self.budget.end < MIN_GRACE_SEC):
+      return False
+    report = await self._acceptance()
+    if report is None or report.ok:
+      return False
+    self.st.acceptance = self.state.acceptance = report
+    return True
+
+  async def _start_grace(self) -> None:
+    self.graced, self.st.grace_ready = True, False
+    self.gate_checked = True  # the grace message already names the files
+    granted = self.budget.extend(self.cfg.soft_grace_sec)
+    self.st.fix_started_at = None
+    self.pending = prompts.render(prompts.GRACE, missing=prompts.bullet(_missing(self.st.acceptance)),
+                                  minutes=max(1, int(granted // 60)))
+    self.caveats.append(f"the {int(self.budget.total // 60)}-minute plan was extended by {int(granted // 60)} minutes "
+                        "to finish the deliverables")
+    await self._log(f"soft limit reached with unfinished deliverables; extended by {granted:.0f}s")
+
+  def _over_cost(self) -> bool:
+    cap = float(self.cfg.max_cost_usd or 0)
+    return cap > 0 and float(getattr(self.llm, "cost_usd", 0.0) or 0.0) >= cap
 
   # --- node: recon -------------------------------------------------------------------
 
@@ -358,11 +406,31 @@ class Orchestrator:
 
   def _setup_tools(self) -> None:
     self.toolbox = _Toolbox(self.session, self.cfg, self.ws, self.st)
-    hooks: dict[str, Callable[..., str]] = {"note": self._note}
+    hooks: dict[str, Callable[..., Any]] = {"note": self._note}
+    if self.cfg.readers:
+      hooks["read_docs"] = self._read_docs
     if "ledger" in self.enabled:
       hooks["ledger"] = lambda row: self.ledger.apply(**row)
       self.ledger.listeners.append(self._ledger_changed)
     self.toolbox.hooks.update(hooks)
+
+  async def _read_docs(self, tasks: list[dict[str, Any]], deadline: float) -> str:
+    """Answers each `{question, paths}` with its own read-only agent and history, all at the same time."""
+    until = min(deadline - 30, time.monotonic() + READER_SEC)
+
+    async def read(task: dict[str, Any]) -> str:
+      paths = [str(p) for p in task.get("paths") or []] if isinstance(task.get("paths"), list) else []
+      agent = Agent(self.llm, self.toolbox, self.cfg, self.session, History(self.cfg))
+      user = prompts.render(prompts.READER, question=task["question"], paths=prompts.bullet(paths))
+      try:
+        text = await agent.run(self._system(), user, role="reader", effort="low", deadline=until, phase="read")
+      except (taskbridge.Cancelled, asyncio.CancelledError):
+        raise
+      except Exception as exc:  # pylint: disable=broad-except
+        text = f"error: the reader failed: {type(exc).__name__}: {str(exc)[:200]}"
+      return f"### {str(task['question'])[:200]}\n{(text or 'no answer in the time available')[:READER_CHARS]}"
+
+    return "\n\n".join(await asyncio.gather(*(read(t) for t in tasks)))
 
   def _note(self, text: str) -> str:
     self.notes.append(text)
@@ -410,12 +478,14 @@ class Orchestrator:
   async def _plan(self) -> None:
     self.state.phases.append("plan")
     agent = self._agent(self._history())
+    deadline = self.budget.deadline_in(self.budget.phase_len(self.st.shares["plan"]))
     user = prompts.render(
-        prompts.PLANNER, briefing=_md(self.state.briefing), playbooks=self._playbook_index(),
+        prompts.PLANNER, minutes=max(1, int(self.budget.phase_len(self.st.shares["plan"]) // 60)), briefing=_md(self.state.briefing), playbooks=self._playbook_index(),
         deliverables=prompts.bullet(self.state.deliverables), instruction=self.session.instruction)
     text = await agent.run(
         self._system(), user, role="ro", effort=self.cfg.effort_plan,
-        deadline=self.budget.phase_deadline(self.st.shares["plan"]), phase="plan")
+        deadline=deadline, phase="plan")
+    self.ledger.lock()
     self.state.plan = text or "(the planner produced no plan)"
     _write(os.path.join(self.cfg.out_dir, "plan.md"), self.state.plan)
     self._refresh("plan")
@@ -423,20 +493,26 @@ class Orchestrator:
   # --- nodes: skeleton, build, fix (one builder conversation) ------------------------------
 
   async def _gate(self) -> str | None:
-    """Skeleton gate: once, at `share_skeleton_gate` elapsed, with no deliverable."""
+    """Between builder turns: the cost notice, then the skeleton gate (once, at `share_skeleton_gate` elapsed)."""
+    if not self.cost_warned and self._over_cost():
+      self.cost_warned = True
+      self.caveats.append(f"the cost budget of ${self.cfg.max_cost_usd:g} was reached")
+      return prompts.COST_LIMIT
     if self.gate_checked or not g_skeleton_gate(self.st):
       return None
     if self.budget.elapsed_frac() < self.cfg.share_skeleton_gate:
       return None
     self.gate_checked = True
     report = await self._acceptance()
-    if report is None or report.ok:
+    if report is None or deliverables_exist(report):
       return None
     self.state.skeleton_directive_sent = True
     await self._log("skeleton gate: no deliverable yet; directive injected")
     return prompts.render(prompts.SKELETON_DIRECTIVE, deliverables=prompts.bullet(self.state.deliverables))
 
   def _build_deadline(self) -> float:
+    if self.graced:
+      return self.budget.final_deadline
     return max(self.budget.phase_deadline(self.st.shares["build_until"]), self.budget.deadline_in(MIN_FIX_SEC))
 
   async def _skeleton(self) -> None:
@@ -448,7 +524,11 @@ class Orchestrator:
 
   async def _build(self) -> None:
     """Continues the builder: starts it, answers a rejected "done", or feeds back recompute flips."""
-    if self.builder is None:
+    if self.graced and self.pending:
+      user, self.pending = self.pending, None
+      if self.builder is None:
+        user = self._builder_prompt() + "\n\n" + user
+    elif self.builder is None:
       user = self._builder_prompt()
     elif self.builder.paused:
       await self._builder_turn("build", None, self._build_deadline(), resume=True)
@@ -468,6 +548,7 @@ class Orchestrator:
     state, cfg = self.state, self.cfg
     state.fix_rounds += 1
     self.st.fix_started_at = self.clock()
+    await self._keep_deliverables()
     gaps = self.st.verify_result
     user = prompts.render(
         prompts.FIX_ROUND, round=state.fix_rounds, max_rounds=cfg.max_fix_rounds,
@@ -488,11 +569,63 @@ class Orchestrator:
     text = await self.builder.run(
         self._system(), user, role="rw", effort=self.cfg.effort_build, deadline=deadline, phase="build", **pause)
     if text:
-      self.state.build_text = text
+      self.state.build_text = _merge_summary(self.state.build_text, text)
     self.st.builder_done = not self.builder.paused
     self._refresh(phase)
     if not self.builder.paused and not self.st.time_cut() and ({"ledger", "verify"} & self.enabled):
       self.st.acceptance = self.state.acceptance = await self._acceptance()
+      await self._restore_broken()
+
+  async def _keep_deliverables(self) -> None:
+    """Copies the file deliverables aside in the task container before a Fix round."""
+    from stamp.tools import sq  # local: avoids a second tools import at module level
+
+    self.kept = None
+    report = self.state.acceptance
+    if self.st.kind == "world" or report is None or not self.state.deliverables:
+      return
+    status = {p: s for p, s, _ in (getattr(report, "items", None) or [])}
+    paths = {n: _abs(p, self.session.workdir) for n, p in enumerate(self.state.deliverables) if status.get(p) == "ok"}
+    if not paths:
+      return
+    listed = " ".join(sq(p) for p in paths.values())
+    copies = " && ".join(f"cp -a {sq(p)} {KEEP_DIR}/{n}" for n, p in paths.items())
+    cmd = (f"rm -rf {KEEP_DIR}; [ \"$(du -cm {listed} | tail -1 | cut -f1)\" -le {KEEP_MAX_MB} ] && mkdir -p {KEEP_DIR} "
+           f"&& {copies} && echo STAMP_KEPT")
+    try:
+      result = await self.session.exec(cmd, timeout_sec=120)
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      await self._log(f"could not copy the deliverables aside: {type(exc).__name__}: {str(exc)[:200]}")
+      return
+    if "STAMP_KEPT" in str(result.get("output") or ""):
+      self.kept = {n: "ok" for n in paths}
+
+  async def _restore_broken(self) -> None:
+    """Puts back each deliverable that was ok before the Fix round and is not now, then re-checks."""
+    from stamp.tools import sq  # local: avoids a second tools import at module level
+
+    if not self.kept or self.state.acceptance is None:
+      return
+    status = {p: s for p, s, _ in (getattr(self.state.acceptance, "items", None) or [])}
+    broken = [n for n in self.kept if status.get(self.state.deliverables[n], "ok") != "ok"]
+    if not broken:
+      return
+    self.kept = {n: s for n, s in self.kept.items() if n not in broken}  # restore a file at most once per round
+    names = [self.state.deliverables[n] for n in broken]
+    full = {n: _abs(self.state.deliverables[n], self.session.workdir) for n in broken}
+    try:
+      await self.session.exec("; ".join(f"[ -e {KEEP_DIR}/{n} ] && rm -rf {sq(p)} && cp -a {KEEP_DIR}/{n} {sq(p)}"
+                                        for n, p in full.items()), timeout_sec=120)
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      await self._log(f"could not restore {names}: {type(exc).__name__}: {str(exc)[:200]}")
+      return
+    self.caveats.append("a fix round damaged these files, so the version from before it was restored: " + ", ".join(names))
+    await self._log(f"fix round broke {names}; restored the earlier version")
+    self.st.acceptance = self.state.acceptance = await self._acceptance()
 
   def _builder_prompt(self) -> str:
     return prompts.render(
@@ -523,6 +656,9 @@ class Orchestrator:
     gaps = None
     if self.st.kind != "world":
       self.verified_hashes = await self._hash_deliverables()
+      stage = _import("stamp.verify", "stage")
+      if stage is not None and self.ws is not None and self.state.acceptance is not None:
+        self.state.acceptance.staged = await stage(self.ws, self.state.deliverables)
     try:
       gaps = await _call(self.verifier, agent, self.state.briefing, self.ledger, self.state.deliverables, deadline,
                          acceptance_report=self.state.acceptance)
@@ -608,10 +744,12 @@ class Orchestrator:
     try:
       self._refresh("finalize")  # world acceptance reads the final message: refresh before the check
       self.st.acceptance = self.state.acceptance = await self._acceptance()
+      await self._restore_broken()
     except taskbridge.Cancelled:
       raise
     try:
-      await self.session.exec("pkill -f '^python(3([.][0-9]+)?)? /tmp/stamp/' || true", timeout_sec=10)
+      await self.session.exec(f"rm -rf {KEEP_DIR}; "
+                              "pkill -f '^python(3([.][0-9]+)?)? /tmp/stamp/' || true", timeout_sec=10)
     except taskbridge.Cancelled:
       raise
     except Exception:  # pylint: disable=broad-except
@@ -713,6 +851,15 @@ class Orchestrator:
 class _Report:
   ok: bool
   items: list[tuple[str, str, str]]
+
+
+def _merge_summary(old: str, new: str) -> str:
+  """The latest summary, plus the last full one when the latest only reports a change to it."""
+  head, _, full = old.partition(EARLIER_SUMMARY)
+  full = full or head
+  if not full or len(new) >= 0.7 * len(full):
+    return new
+  return f"{new}{EARLIER_SUMMARY}{full}"
 
 
 def _abs(path: str, workdir: str) -> str:
