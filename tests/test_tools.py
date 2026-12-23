@@ -316,7 +316,8 @@ def test_ro_role_has_no_write_tools(tmp_path):
   ro = {s["function"]["name"] for s in tb.schemas("ro")}
   rw = {s["function"]["name"] for s in tb.schemas("rw")}
   assert ro == set(RO_TOOLS) == {
-      "read_file", "view_image", "hpython", "mcp_find", "doc_find", "playbook", "clause_find", "ledger", "note"
+      "read_file", "view_image", "hpython", "mcp_find", "doc_find", "doc_neighbors", "playbook", "clause_find",
+      "ledger", "note"
   }
   assert not ro & {"bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call"}
   assert ro < rw
@@ -357,3 +358,20 @@ async def test_doc_find_without_graph_says_so(tmp_path):
   tb, _, _ = make(tmp_path)
   r = await tb.call("doc_find", {"query": "S-201"}, deadline())
   assert "no document graph" in r.text
+
+
+async def test_doc_neighbors_follows_refs_and_prints_ledger_source(tmp_path):
+  tb, _, cfg = make(tmp_path)
+  _graph_at(cfg.out_dir)
+  r = await tb.call("doc_neighbors", {"node": "S-201", "direction": "in"}, deadline())
+  assert "'sheet:S-201'" in r.text and "<-sheet-" in r.text and "/app/input/notes.md" in r.text
+  assert 'ledger source: {"file": ""' in r.text  # S-201 is cited but not in the input set
+  r = await tb.call("doc_neighbors", {"node": "AHU-1", "kind": "callout,page"}, deadline())
+  assert "[page]" in r.text or "[callout]" in r.text
+  assert "error:" in (await tb.call("doc_neighbors", {"node": "S-201", "direction": "up"}, deadline())).text
+  assert "no node matches" in (await tb.call("doc_neighbors", {"node": "zzqq"}, deadline())).text
+
+
+async def test_doc_neighbors_without_graph_says_so(tmp_path):
+  tb, _, _ = make(tmp_path)
+  assert "no document graph" in (await tb.call("doc_neighbors", {"node": "S-201"}, deadline())).text

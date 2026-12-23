@@ -153,6 +153,73 @@ def test_find_returns_bbox_for_zoom(mirror):
   assert "view_image(" in text and "zoom_box=[" in text and f"{WORKDIR}/input/plans.pdf" in text
 
 
+def test_find_hits_carry_node_ids(mirror):
+  g = _build(mirror)
+  hit = g.find("NEC 310.16")[0]
+  assert hit.node_id in g.nodes
+  assert f"id={hit.node_id!r}" in docgraph.format_hits([hit])
+
+
+# --- neighbors (multi-hop) and cite (ledger traceability) ---------------------------
+
+
+def test_resolve_accepts_ids_refs_and_words(mirror):
+  g = _build(mirror)
+  assert g.resolve("sheet:S-201") == "sheet:S-201"
+  assert g.resolve("S-201") == "sheet:S-201"
+  assert g.resolve("nec 310.16") == "spec:NEC §310.16"
+  assert g.resolve("AHU-1") == "tag:AHU-1"
+  assert g.resolve("foundation plan") in g.nodes
+  assert g.resolve("") is None and g.resolve("zzz nothing here") is None
+
+
+def test_neighbors_in_lists_what_cites_a_clause(mirror):
+  g = _build(mirror)
+  steps = g.neighbors("spec:ACI 318 §22.5", direction="in")
+  assert steps and all(s.hop == 1 and not s.out and s.kind == "clause" for s in steps)
+  assert {s.node.file for s in steps} >= {"input/plans.pdf", "input/spec.md"}
+  callout = next(s.node for s in steps if s.node.kind == "callout")
+  assert callout.bbox and callout.page == 1
+
+
+def test_neighbors_hop_from_sheet_to_its_page_and_refs(mirror):
+  g = _build(mirror)
+  one = g.neighbors("sheet:S-201", depth=1, direction="out")
+  page = next(s.node for s in one if s.kind == "located-at")
+  assert page.file == "input/plans.pdf" and page.page == 2
+  two = g.neighbors("sheet:S-201", depth=2, direction="out")
+  assert any(s.hop == 2 and s.node.id == "grid:B/3" for s in two)  # grid B/3 is on the S-201 page
+
+
+def test_neighbors_filters_kinds_depth_and_limit(mirror):
+  g = _build(mirror)
+  steps = g.neighbors("tag:AHU-1", depth=9, kinds={"callout"})
+  assert steps and all(s.node.kind == "callout" for s in steps)
+  assert max(s.hop for s in g.neighbors("tag:AHU-1", depth=9)) <= docgraph.MAX_DEPTH
+  assert len(g.neighbors("tag:AHU-1", depth=3, limit=2)) == 2
+  assert g.neighbors("no-such-node") == []
+  ids = [s.node.id for s in g.neighbors("tag:AHU-1", depth=3)]
+  assert len(ids) == len(set(ids)) and "tag:AHU-1" not in ids
+
+
+def test_neighbors_survive_reload(mirror, tmp_path):
+  g = _build(mirror, out_dir=str(tmp_path / "out"))
+  g2 = DocGraph.load(str(tmp_path / "out" / "docgraph.json"))
+  key = lambda steps: sorted((s.hop, s.node.id, s.kind, s.out) for s in steps)
+  assert key(g2.neighbors("sheet:S-201", depth=2)) == key(g.neighbors("sheet:S-201", depth=2))
+
+
+def test_cite_gives_ledger_source(mirror):
+  g = _build(mirror)
+  assert g.cite("spec:03 30 00") == {"file": f"{WORKDIR}/input/spec.md", "page": "", "clause": "03 30 00"}
+  callout = next(s.node for s in g.neighbors("spec:NEC §310.16", direction="in") if s.node.kind == "callout")
+  src = g.cite(callout.id)
+  assert src == {"file": f"{WORKDIR}/input/plans.pdf", "page": "3", "clause": "NEC §310.16"}
+  assert g.cite("nope") == {"file": "", "page": "", "clause": ""}
+  text = docgraph.format_neighbors(g, "spec:NEC §310.16", g.neighbors("spec:NEC §310.16", direction="in"))
+  assert "ledger source:" in text and "<-clause-" in text and "view_image(" in text
+
+
 def test_index_md_under_4000_chars(mirror):
   for i in range(300):
     (mirror / "input" / f"note{i:03d}.md").write_text(f"# Note {i}\nsee S-{i:03d} and AHU-{i}\n")

@@ -4,7 +4,8 @@
 onto `time.monotonic()` deadlines. Every deadline is capped at
 `final_deadline = start + total - margin`, where Finalize starts; the margin
 is `cfg.finish_margin_sec` (300 s) clamped to `MAX_MARGIN_FRAC` of the total
-so short tasks keep most of their time, and never below `MIN_MARGIN_SEC`.
+so short tasks keep most of their time, and never below `MIN_MARGIN_SEC`
+unless that would take more than `MAX_FLOOR_FRAC` of a very short budget.
 `clock` defaults to `time.monotonic`; tests pass a controllable one.
 
 Fix-round guard (spec 3.1 rev 2026-12-03): a Fix+Verify round may start only
@@ -20,6 +21,7 @@ from typing import Any, Callable
 
 MAX_MARGIN_FRAC = 0.15
 MIN_MARGIN_SEC = 60
+MAX_FLOOR_FRAC = 0.5  # a tiny budget still leaves half its time for work
 
 
 class Budget:
@@ -32,7 +34,8 @@ class Budget:
     self.start = self.clock() if start is None else float(start)
     self.cfg = cfg
     margin = float(getattr(cfg, "finish_margin_sec", 300) or 300)
-    self.margin_sec = max(MIN_MARGIN_SEC, min(margin, MAX_MARGIN_FRAC * self.total))
+    floor = min(MIN_MARGIN_SEC, MAX_FLOOR_FRAC * self.total)
+    self.margin_sec = max(floor, min(margin, MAX_MARGIN_FRAC * self.total))
     self.final_deadline = self.start + self.total - self.margin_sec
     self.end = self.start + self.total
     self.last_round_sec: float | None = None  # cost of the last Fix+Verify round (`record_round`)

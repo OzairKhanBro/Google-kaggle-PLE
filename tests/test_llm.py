@@ -297,3 +297,11 @@ async def test_fake_llm_replays_script(tmp_path):
   third = await llm.chat(MESSAGES, TOOLS, effort="low", max_output_tokens=100)
   assert third.tool_calls == [] and third.text
   assert [c["effort"] for c in llm.calls] == ["low", "low", "low"]
+
+
+def test_remedy_drops_effort_when_thinking_unsupported():
+  llm = LLM(Config(model_name="gemma3:12b"), FakeSession())
+  assert llm.send_effort is True
+  assert llm._remedy('"gemma3:12b" does not support thinking') is True
+  assert llm.send_effort is False
+

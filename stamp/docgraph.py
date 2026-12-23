@@ -14,7 +14,13 @@
 `index_markdown(max_chars)` is the briefing section; `find(query, k)` ranks
 nodes by token overlap with an exact-match boost for sheet/clause/tag/grid
 keys named in the query (no embeddings) and returns `Hit`s whose `bbox` can
-be passed straight to `view_image(zoom_box=...)`. The graph is persisted to
+be passed straight to `view_image(zoom_box=...)`. `neighbors(id, depth, ...)`
+walks the edges both ways (breadth-first, at most `MAX_DEPTH` hops) so one
+call answers "what cites NEC 310.16" or "what does sheet E-201 reference";
+a hub resolved to a page (sheet S-201 -> plans.pdf p2) is also joined to that
+page by a virtual `located-at` edge, which is what makes the second hop work.
+`cite(id)` is the node as a ledger `source{file,page,clause}`, so a constraint
+row can point at the exact document node it came from. The graph is persisted to
 `<out_dir>/docgraph.json`. The build is time-boxed per file (files are
 skipped once the budget is spent: `partial=True`) and skips files over
 `MAX_FILE_BYTES`; a broken file is recorded in `errors` and never raises.
@@ -35,6 +41,8 @@ from toolkit.engcalc import docgraph_extract as dx
 MAX_FILE_BYTES = 50 * 2**20
 MAX_CALLOUTS_PER_UNIT = 150
 MAX_NODES = 60_000
+MAX_DEPTH = 3
+MAX_NEIGHBORS = 40
 SNIPPET = 160
 INDEX_CHARS = 4000
 HUB_KIND = {"sheet": "sheet", "detail": "sheet", "clause": "spec-section", "csi": "spec-section",
@@ -78,6 +86,21 @@ class Hit:
   kind: str = ""
 
 
+@dataclasses.dataclass(frozen=True)
+class Step:
+  """One `neighbors` result: `node` reached at `hop` from `via` over an edge of `kind`.
+
+  `out` is True when the edge points away from `via` (via -> node), False when it points at it.
+  """
+
+  hop: int
+  node: Node
+  kind: str
+  out: bool
+  via: str
+  text: str = ""
+
+
 def tokens(text: str) -> frozenset:
   return frozenset(t for t in _TOKEN.findall(text.lower()) if t not in _STOP and len(t) > 1)
 
@@ -95,6 +118,7 @@ class DocGraph:
     self.built_sec = 0.0
     self._links: dict[str, set[str]] = {}  # node id -> hub ids it references
     self._hub_members: dict[str, set[str]] = {}
+    self._adj: dict[str, list[tuple[str, str, bool, str]]] | None = None  # built lazily by `neighbors`
 
   # --- construction ---------------------------------------------------------------
 
@@ -114,6 +138,7 @@ class DocGraph:
 
   def link(self, src: str, dst: str, kind: str, text: str = "") -> None:
     self.edges.append(Edge(src, dst, kind, text))
+    self._adj = None
     if kind != "contains":
       self._links.setdefault(src, set()).add(dst)
       self._hub_members.setdefault(dst, set()).add(src)
@@ -151,6 +176,92 @@ class DocGraph:
     return [Hit(self.full_path(n.file), n.page, n.bbox, n.snippet or n.title, round(s, 3), n.id, n.kind)
             for s, n in scored[:k]]
 
+  def resolve(self, ref: str) -> str | None:
+    """Node id for `ref`: an exact id, a reference token ("S-201", "NEC 310.16", "AHU-1"), else the top `find` hit."""
+    ref = str(ref or "").strip()
+    if not ref:
+      return None
+    if ref in self.nodes:
+      return ref
+    for r in [*dx.extract_refs(ref), *dx.extract_refs(ref.upper())]:
+      if r.key in self.nodes:
+        return r.key
+    hits = self.find(ref, k=1)
+    return hits[0].node_id if hits else None
+
+  def neighbors(self, node_id: str, depth: int = 1, kinds: set[str] | None = None, direction: str = "both",
+                limit: int = MAX_NEIGHBORS) -> list[Step]:
+    """Nodes within `depth` hops of `node_id`, breadth-first, nearest first.
+
+    Args:
+      node_id: Start node (see `resolve`).
+      depth: Hops to walk, clamped to 1..`MAX_DEPTH`.
+      kinds: When given, only nodes of these kinds are returned (all kinds are still walked through).
+      direction: "out" (what it references / contains), "in" (what references / contains it) or "both".
+      limit: Most steps returned.
+    """
+    if node_id not in self.nodes:
+      return []
+    depth = max(1, min(int(depth or 1), MAX_DEPTH))
+    adj = self._adjacency()
+    seen, frontier, out = {node_id}, [node_id], []
+    for hop in range(1, depth + 1):
+      nxt = []
+      for cur in frontier:
+        for dst, kind, is_out, text in adj.get(cur, ()):
+          if dst in seen or (direction == "out" and not is_out) or (direction == "in" and is_out):
+            continue
+          seen.add(dst)
+          nxt.append(dst)
+          node = self.nodes[dst]
+          if kinds and node.kind not in kinds:
+            continue
+          out.append(Step(hop, node, kind, is_out, cur, text))
+          if len(out) >= limit:
+            return out
+      frontier = nxt
+    return out
+
+  def cite(self, node_id: str) -> dict[str, str]:
+    """The node as a ledger `source{file,page,clause}` (task-container path, page as text, clause title)."""
+    n = self.nodes.get(node_id)
+    if n is None:
+      return {"file": "", "page": "", "clause": ""}
+    clause = n.id.split(":", 1)[1] if n.kind == "spec-section" and n.id.startswith("spec:") else ""
+    if not clause:  # a callout or page citing exactly one clause names it
+      cited = [h for h in self._links.get(n.id, ()) if h.startswith("spec:")]
+      clause = cited[0].split(":", 1)[1] if len(cited) == 1 else ""
+    return {"file": self.full_path(n.file), "page": str(n.page) if n.page else "", "clause": clause}
+
+  def _adjacency(self) -> dict[str, list[tuple[str, str, bool, str]]]:
+    if self._adj is not None:
+      return self._adj
+    adj: dict[str, list[tuple[str, str, bool, str]]] = {}
+    for e in self.edges:
+      if e.src in self.nodes and e.dst in self.nodes:
+        adj.setdefault(e.src, []).append((e.dst, e.kind, True, e.text))
+        adj.setdefault(e.dst, []).append((e.src, e.kind, False, e.text))
+    parent = {e.dst: e.src for e in self.edges if e.kind == "contains" and e.dst.startswith("callout:")}
+    added: set[tuple[str, str]] = set()
+    for e in self.edges:  # a page also points straight at what its callouts reference (one hop, not two)
+      unit = parent.get(e.src)
+      if e.kind != "contains" and unit in self.nodes and e.dst in self.nodes \
+          and e.dst not in self._links.get(unit, ()) and (unit, e.dst) not in added:
+        added.add((unit, e.dst))
+        adj.setdefault(unit, []).append((e.dst, e.kind, True, e.text))
+        adj.setdefault(e.dst, []).append((unit, e.kind, False, e.text))
+    units: dict[tuple[str, int], list[str]] = {}
+    for n in self.nodes.values():
+      if "#" in n.id and n.kind != "callout" and n.file and n.page:
+        units.setdefault((n.file, n.page), []).append(n.id)
+    for n in self.nodes.values():  # resolved hub -> the page / sheet unit it lives on
+      if "#" not in n.id and n.kind != "file" and n.file and n.page:
+        for uid in units.get((n.file, n.page), ()):
+          adj.setdefault(n.id, []).append((uid, "located-at", True, ""))
+          adj.setdefault(uid, []).append((n.id, "located-at", False, ""))
+    self._adj = adj
+    return adj
+
   def index_markdown(self, max_chars: int = INDEX_CHARS) -> str:
     """Briefing section (<= `max_chars`): files, drawing sheets, spec sections, top tags."""
     files = [n for n in self.nodes.values() if n.kind == "file"]
@@ -158,7 +269,8 @@ class DocGraph:
     xrefs = sum(1 for e in self.edges if e.kind != "contains")
     head = (f"## Document graph: {len(files)} files, {pages} pages/sheets, {xrefs} cross-references"
             + (" (partial: time budget hit)" if self.partial else ""))
-    tail = "Use doc_find(query) for page + bbox, then view_image(path, page, zoom_box)."
+    tail = ("Use doc_find(query) for page + bbox, then view_image(path, page, zoom_box); "
+            "doc_neighbors(node) follows references (what cites a clause, what a sheet points to).")
     sections: list[tuple[str, list[str]]] = [("Files:", [self._file_line(n) for n in sorted(files, key=lambda n: n.file)])]
     sheets = sorted((n for n in self.nodes.values() if n.kind == "sheet" and n.id.startswith("sheet:")),
                     key=lambda n: (-len(self._hub_members.get(n.id, ())), n.id))
@@ -348,10 +460,31 @@ def format_hits(hits: list[Hit]) -> str:
   lines = []
   for n, h in enumerate(hits, start=1):
     where = h.file + (f" page {h.page}" if h.page else "")
-    lines.append(f"{n}. [{h.kind}] {where} (score {h.score:g})" + (f" bbox {list(h.bbox)}" if h.bbox else ""))
+    lines.append(f"{n}. [{h.kind}] {where} (score {h.score:g})" + (f" bbox {list(h.bbox)}" if h.bbox else "")
+                 + (f" id={h.node_id!r}" if h.node_id else ""))
     lines.append(f"   {h.snippet[:SNIPPET]}")
     if h.bbox and h.file.lower().endswith(".pdf"):
       lines.append(f"   view_image(path={h.file!r}, page={h.page}, zoom_box={zoom_box(h.bbox)})")
+  return "\n".join(lines)
+
+
+def format_neighbors(g: DocGraph, start: str, steps: list[Step]) -> str:
+  """`doc_neighbors` output: the start node with its ledger source, then one line per step."""
+  n = g.nodes[start]
+  where = g.full_path(n.file) + (f" page {n.page}" if n.page else "") if n.file else "not located in the input set"
+  lines = [f"[{n.kind}] {n.id!r} {n.title or ''} | {where}".rstrip(),
+           f"ledger source: {json.dumps(g.cite(start), ensure_ascii=False)}"]
+  if not steps:
+    lines.append("no neighbors")
+    return "\n".join(lines)
+  for s in steps:
+    m = s.node
+    arrow = f"-{s.kind}->" if s.out else f"<-{s.kind}-"
+    loc = (g.full_path(m.file) + (f" p{m.page}" if m.page else "")) if m.file else "unlocated"
+    text = m.snippet or m.title
+    lines.append(f"{s.hop}. {arrow} [{m.kind}] {m.id!r} | {loc}" + (f" | {text[:120]}" if text else ""))
+    if m.bbox and m.file.lower().endswith(".pdf"):
+      lines.append(f"   view_image(path={g.full_path(m.file)!r}, page={m.page}, zoom_box={zoom_box(m.bbox)})")
   return "\n".join(lines)
 
 

@@ -377,7 +377,10 @@ class LLM:
     ):
       self.token_limit = "max_tokens"
       return True
-    if self.send_effort and re.search(r"reasoning[._]effort", error):
+    if self.send_effort and (
+        re.search(r"reasoning[._]effort", error)
+        or ("thinking" in error.lower() and UNSUPPORTED.search(error))
+    ):
       self.send_effort = False
       return True
     return self._shrink_output(error)

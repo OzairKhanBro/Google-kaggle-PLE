@@ -104,7 +104,8 @@ Hard rules enforced by the orchestrator, not by prompting:
 | `mcp_find(query)` / `mcp_call(tool, args)` | catalog search over world-task MCP servers; direct exposure only if catalog ≤ 40k chars |
 | `ledger(action, ...)` | add/update constraint rows; `status ∈ {open, met, violated, n/a}` with evidence string. **Rev:** rows are `toolkit.engcalc.register.Requirement`, the single schema shared with the grader-facing register (id, requirement, kind, hard, source{file,page,clause}, required, provided, unit, check, status, evidence, deliverable) |
 | `note(text)` | durable scratchpad that survives compaction |
-| `doc_find(query)` **(rev)** | search the document graph; returns file, page, bbox, snippet |
+| `doc_find(query)` **(rev)** | search the document graph; returns file, page, bbox, snippet and the node id |
+| `doc_neighbors(node, depth?, direction?, kind?)` **(rev2)** | follow references from one node (an id from `doc_find`, or a reference such as `S-201`, `NEC 310.16`, `AHU-1`): `in` = what cites it, `out` = what it points to, `both`; depth 1–3; `kind` filters the results; prints the node as a ready ledger `source{file,page,clause}` and a `view_image` line for located callouts. In the verifier's read-only set |
 | `clause_find(topic)` **(rev)** | search the code-clause index generated from engcalc docstrings and playbooks; returns clause id, functions, playbooks |
 | `playbook(name)` | reads a playbook from the harness filesystem |
 
@@ -126,6 +127,18 @@ So:
   edges (sheet refs, clause ids, grid labels, equipment tags). A ≤ 4 KB index goes into the briefing;
   `doc_find(query)` returns page + bounding box for `view_image(zoom_box)`. This is the semantic layer the
   planner and verifier navigate instead of raw files.
+- **Reference walking (rev2, 2026-12-13)**: `doc_neighbors` walks the same graph breadth-first so one call
+  answers questions that otherwise take a chain of `doc_find` calls ("which sheets cite NEC 310.16",
+  "what does S-201 reference"). Two virtual edges are added at query time, never stored: `located-at`
+  joins a resolved hub (sheet S-201) to the page it lives on, and each page points straight at what its
+  callouts reference, so sheet → page → reference is two hops. `cite(id)` turns a node into the ledger
+  `source{file,page,clause}` (a callout citing exactly one clause names it), which gives each constraint
+  row a traceable link to the document node it came from without changing the shared `Requirement`
+  schema. An embedded graph database (LadybugDB, Cypher) was considered and rejected for now: graphs are
+  hundreds to a few thousand nodes, so an in-memory walk is already milliseconds; free-form Cypher is a
+  failure mode for weaker models; the `ladybug` import name collides with Ladybug Tools (`ladybug-core`),
+  which energy/HVAC work may want; and it adds a native dependency late. Revisit only if trajectories show
+  agents needing queries a fixed walk cannot express.
 - **Push**: `push(path)` copies a file from `/tmp/ws/<rel>` to `<workdir>/<rel>` in the task container
   (`write_file`, chunked, ≤10 MB per call with `append`). Deliverables must be pushed; the acceptance gate
   checks the *task container*, not the mirror.

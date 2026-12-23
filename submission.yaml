@@ -6,3 +6,4 @@ install: bash {src}/install.sh
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   STAMP_EFFORT_BUILD: "medium"
+  STAMP_PHASES: "full"

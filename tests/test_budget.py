@@ -67,3 +67,10 @@ def test_short_task_margin_is_scaled():
   b = Budget(600, start=0.0, cfg=Config())
   assert b.margin_sec == 90
   assert b.final_deadline == 510
+
+
+def test_tiny_budget_keeps_half_for_work():
+  # a 60 s task: the 60 s floor would leave no time at all, so it caps at 50%
+  b = Budget(60, start=0.0, cfg=Config())
+  assert b.margin_sec == 30
+  assert b.final_deadline == 30

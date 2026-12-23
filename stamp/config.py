@@ -1,6 +1,7 @@
 """Every harness knob as an env var, so ablations are config-only.
 
-`Config.from_env()` reads the evaluator's model variables (`MODEL_NAME`,
+`Config.from_env()` reads the evaluator's model variables (`MODEL_NAME`, else
+the id after the provider prefix in `MODEL_API`,
 `OPENAI_BASE_URL` / `MODEL_BASE_URL`, `OPENAI_API_KEY` / `MODEL_API_KEY`) and
 one `STAMP_<FIELD>` variable per remaining field (see `ENV_NAMES`). Values are
 parsed by the field's annotated type: bool accepts 1/true/yes/on.
@@ -112,7 +113,7 @@ class Config:
     """
     env = os.environ if env is None else env
     values: dict[str, Any] = {
-        "model_name": env.get("MODEL_NAME", ""),
+        "model_name": env.get("MODEL_NAME") or (env.get("MODEL_API") or "").split("/", 1)[-1],
         "base_url": env.get("OPENAI_BASE_URL") or env.get("MODEL_BASE_URL") or "",
         "api_key": env.get("OPENAI_API_KEY") or env.get("MODEL_API_KEY") or "",
     }

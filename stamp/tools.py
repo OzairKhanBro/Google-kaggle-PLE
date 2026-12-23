@@ -39,7 +39,7 @@ DEADLINE_MARGIN = 30  # seconds kept back from any tool timeout
 OUTPUT_BYTES = 8 * 1024**2
 STRUCTURED_BYTES = 50 * 1024**2
 MCP_TOP = 10
-RO_TOOLS = ("read_file", "view_image", "hpython", "mcp_find", "doc_find", "playbook", "clause_find", "ledger", "note")
+RO_TOOLS = ("read_file", "view_image", "hpython", "mcp_find", "doc_find", "doc_neighbors", "playbook", "clause_find", "ledger", "note")
 RW_ONLY = ("bash", "python", "write_file", "edit_file", "push", "pull", "mcp_call")
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -112,7 +112,7 @@ class Toolbox:
         "read_file": self.read_file, "write_file": self.write_file, "edit_file": self.edit_file,
         "view_image": self.view_image, "push": self.push, "pull": self.pull,
         "mcp_find": self.mcp_find, "mcp_call": self.mcp_call, "playbook": self.playbook,
-        "clause_find": self.clause_find, "doc_find": self.doc_find,
+        "clause_find": self.clause_find, "doc_find": self.doc_find, "doc_neighbors": self.doc_neighbors,
         "ledger": self.ledger, "note": self.note,
     }
 
@@ -124,7 +124,7 @@ class Toolbox:
     rw = "rw" in roles
     names = list(RO_TOOLS) + (list(RW_ONLY) if rw else [])
     order = ["bash", "python", "hpython", "read_file", "write_file", "edit_file", "view_image",
-             "push", "pull", "mcp_find", "mcp_call", "doc_find", "playbook", "clause_find", "ledger", "note"]
+             "push", "pull", "mcp_find", "mcp_call", "doc_find", "doc_neighbors", "playbook", "clause_find", "ledger", "note"]
     all_schemas = self._schemas(readonly=not rw)
     return [all_schemas[n] for n in order if n in names]
 
@@ -168,6 +168,15 @@ class Toolbox:
                        "S-201 or detail 3/A-501, code clauses such as ASCE 7 \u00a712.8 or NEC 310.16, grid labels, "
                        "equipment tags such as AHU-1, headings, words). Returns file, page, bbox and snippet per hit "
                        "plus a ready-to-call view_image(..., zoom_box=...) line.", {"query": _STR}, ["query"]),
+        "doc_neighbors": _s("doc_neighbors", "Follow references in the document graph from one node: what "
+                            "cites a clause or sheet (direction 'in'), what a page or sheet points to ('out'), or "
+                            "both. node = an id from doc_find (e.g. 'spec:NEC §310.16') or a reference such as "
+                            "S-201, NEC 310.16, AHU-1. depth 1-3 (2 = e.g. sheet -> its page -> refs on it); "
+                            "kind filters results (callout, page, sheet, spec-section, tag, grid, table, file). "
+                            "Also prints the node as a ready ledger source{file,page,clause}.",
+                            {"node": _STR, "depth": _INT,
+                             "direction": {"type": "string", "enum": ["in", "out", "both"]}, "kind": _STR},
+                            ["node"]),
         "playbook": _s("playbook", "Read an engineering playbook by name; empty name lists the index.",
                        {"name": _STR}, []),
         "clause_find": _s("clause_find", "Find code clauses by topic or clause id (e.g. 'diaphragm shear', "
@@ -503,6 +512,27 @@ class Toolbox:
 
     hits = graph.find(str(query or ""), k=10)
     return ToolResult(self._truncate(docgraph.format_hits(hits)))
+
+  async def doc_neighbors(self, node: str, depth: int = 1, direction: str = "both", kind: str = "", *,
+                          _deadline: float) -> ToolResult:
+    graph = self._docgraph()
+    if graph is None:
+      return ToolResult("no document graph for this task (input set not mirrored or STAMP_DOCGRAPH off); "
+                        "use read_file / view_image directly")
+    from stamp import docgraph  # pylint: disable=import-outside-toplevel
+
+    if direction not in ("in", "out", "both"):
+      return ToolResult(f"error: direction must be in, out or both, not {direction!r}")
+    start = graph.resolve(str(node or ""))
+    if start is None:
+      return ToolResult(f"no node matches {node!r}; try doc_find first")
+    try:
+      depth = int(depth or 1)
+    except (TypeError, ValueError):
+      return ToolResult(f"error: depth must be an integer 1-{docgraph.MAX_DEPTH}")
+    kinds = {k.strip() for k in str(kind or "").split(",") if k.strip()} or None
+    steps = graph.neighbors(start, depth=depth, kinds=kinds, direction=direction)
+    return ToolResult(self._truncate(docgraph.format_neighbors(graph, start, steps)))
 
   def _docgraph(self) -> Any:
     if not getattr(self.cfg, "docgraph", True):

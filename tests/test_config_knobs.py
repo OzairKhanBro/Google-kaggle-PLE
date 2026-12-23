@@ -40,6 +40,13 @@ def test_context_window_override():
   assert cfg.hard_compact_at == int(131072 * 0.75) - cfg.max_output_tokens
 
 
+def test_model_name_falls_back_to_model_api():
+  cfg = config.Config.from_env({"MODEL_API": "google-cloud/gemini-4-neon"})
+  assert cfg.model_name == "gemini-4-neon"
+  cfg = config.Config.from_env({"MODEL_API": "google-cloud/gemini-4-neon", "MODEL_NAME": "x"})
+  assert cfg.model_name == "x"
+
+
 def test_error_breaker_knob():
   assert config.Config().error_breaker == 3
   assert config.Config.from_env({"STAMP_ERROR_BREAKER": "0"}).error_breaker == 0
