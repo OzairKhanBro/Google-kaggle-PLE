@@ -51,7 +51,10 @@ Apache-2.0 (see `LICENSE`). `stamp/taskbridge.py` and parts of `stamp/llm.py`
 derive from `google-research/ple` sample submissions, Copyright 2026 Google LLC,
 Apache-2.0.
 
-3D geometry uses [Sculta](https://github.com/wrong-nebula/sculta) v0.4.6
-(Copyright its authors, GPL-3.0). Sculta is not part of this repository and is
-not linked: `install.sh` downloads the release binary (sha256-pinned) into the
-gitignored `toolkit/bin/`, and the harness runs it only as a separate process.
+3D geometry uses [Sculta](https://github.com/wrong-nebula/sculta) v0.4.7
+(Copyright its authors, GPL-3.0). Photoreal renders and animation use
+[Bob](https://github.com/bndrwe/bob) v1.2.1 (Copyright its authors, MIT).
+Neither is part of this repository or linked: `install.sh` downloads the release
+binaries (sha256-pinned) into the gitignored `toolkit/bin/`, and the harness
+runs them only as separate processes. `toolkit/playbooks/3d-rendering-bob.md`
+says which one to use when.

@@ -80,3 +80,16 @@ async def test_inject_ships_sculta_binary_for_task_arch(tmp_path, monkeypatch):
   b.arch = "x86_64"
   await inject.ship(s, b, Config())
   assert "bin/sculta" in _names(s)
+
+
+def test_inject_ships_bob_next_to_sculta(tmp_path, monkeypatch):
+  monkeypatch.setattr(inject, "WHEEL_ROOT", tmp_path / "none")
+  bin_root = tmp_path / "bin"
+  (bin_root / "x86_64").mkdir(parents=True)
+  for tool in ("sculta", "bob"):
+    (bin_root / "x86_64" / tool).write_bytes(tool.encode())
+  monkeypatch.setattr(inject, "BIN_ROOT", bin_root)
+  payload, manifest = inject.build_payload("cp311", arch="x86_64")
+  with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
+    assert tar.getmember("bin/bob").mode == 0o755
+  assert manifest["bins"] == ["sculta", "bob"]

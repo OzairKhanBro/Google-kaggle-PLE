@@ -49,6 +49,8 @@ Status key: [ ] todo, [~] in progress, [x] done
   - [ ] D2 ablations subset: tasks chosen in `configs/d2-subset.txt` (wind held out) and commands queued in `docs/runbook.md`; runs await the go-ahead  - [ ] D3 effort/vision  - [ ] D4 full runs + artifacts  - [~] D5 case study has a source-grounded review checklist pending a scored trajectory.
 - [~] E1 writeup at `writeup/writeup.md` (2026-12-09, Kaggle-ready layout, verified facts only). The user chose "writeup only, no run": no Google-model route exists locally (the AI Studio key is rejected, there is no Vertex proxy, and the user declined to supply a key). The Neon dev scores, figures 2–3, the case study and `artifacts/` are pending, so E2 cannot pass `kit artifacts` yet. Earlier draft: `writeup/draft.md`. Scores, two figures and the case study depend on dev runs.  - [ ] E2 GitHub repo + kit check ready + Kaggle writeup submitted (user clicks Submit)
 
+- [x] [rev] 3D tools (2026-12-24): Sculta 0.4.6 -> 0.4.7; added Bob v1.2.1 (renders and animation only; its `clearance` cannot detect clashes). Routing: `toolkit/playbooks/3d-rendering-bob.md`.
+
 ## Notes for resumption
 If this session is resumed by the scheduled "PLE continue" task: read this file, read the plan, continue
 from the first unchecked item. When everything is done, delete the scheduled task.

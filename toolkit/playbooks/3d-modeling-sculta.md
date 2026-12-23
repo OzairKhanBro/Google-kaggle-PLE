@@ -1,7 +1,7 @@
 # 3D modeling with the Sculta kernel
 
 ## When to use
-Any 3D solid step: equipment or part bodies that are not plain boxes, enclosures, fittings, 3D previews for `view_image`, mesh export (`.obj .glb .step .stl`), clearance and section queries, and dimensioned SVG blueprints. IFC stays the graded format: Sculta owns the geometry, ifcopenshell owns the semantics (classes, storeys, systems, psets). Use `mep-routing-ifc` or `site-model-ifc` for the IFC workflow; 2D plans and DXF stay on `cad_render.render_plan` and ezdxf.
+Any 3D solid step: equipment or part bodies that are not plain boxes, enclosures, fittings, 3D previews for `view_image`, mesh export (`.obj .glb .step .stl`), clearance and section queries, and dimensioned SVG blueprints. IFC stays the graded format: Sculta owns the geometry, ifcopenshell owns the semantics (classes, storeys, systems, psets). Use `mep-routing-ifc` or `site-model-ifc` for the IFC workflow; 2D plans and DXF stay on `cad_render.render_plan` and ezdxf. Sculta is the default 3D tool; `3d-rendering-bob` is only for photoreal renders and animation.
 
 ## Workflow
 1. Check the binary: `sculta --version` in bash (task container, `<site>/bin/sculta`), or `sculta.find_binary()` in python/hpython. If it is missing, fall back to IFC boxes and say so in the ledger.
@@ -12,7 +12,7 @@ Any 3D solid step: equipment or part bodies that are not plain boxes, enclosures
 6. For equipment with a non-box body, give the spec element geometry `{"kind":"sculta","script":...,"part":"pump","at":[x,y,z]}`. `compile_ifc` evaluates it under `--strict`, writes an `IfcTriangulatedFaceSet` body and validates the IFC. `to_solution_py` embeds the resolved mesh, so the grader needs no Sculta.
 7. Preview once with `cad_render.render_3d(spec_or_ifc, "iso.png", view="iso")` and look at it with `view_image`. Fix the script, not the picture.
 
-Language card (also `sculta spec`): `name = expr | op | op`. Primitives: `box(sx,sy,sz)`, `cyl(r,h,axis=x|y|z,segs=)`, `cone(r0,r1,h)`, `sphere(r)`, `torus(R,r)`, `pipe(ro,ri,h)`, `extrude2d([(x,y)...], z0, z1, holes=)`, `revolve([(r,z)...])`, `loft(...)`, `tube([(x,y,z)...], r=)`, `text3d(...)`, `load("f.obj")`. Operations: `add(b, at=)`, `cut(b, at=[...])`, `intersect(b)`, `bevel(vertical|top_rim|all, w)`, `shell(t, open_top=true)`, `move`, `rot(rx,ry,rz)` (degrees, about the origin; Y then Z), `scale`, `mirror(x)`, `pattern_linear(n, step=)`, `on(base)`, `align_z0(z)`, `mat("name", color=(r,g,b))`, `del("name")`. Use macros as `def f(a, b=1) = expr`. Comprehensions take `range(...)` only: `[(500 + 1500*i, 0, 0) for i in range(4)]`.
+Language card (also `sculta spec`): `name = expr | op | op`. Primitives: `box(sx,sy,sz)`, `cyl(r,h,axis=x|y|z,segs=)`, `cone(r0,r1,h)`, `sphere(r)`, `torus(R,r)`, `pipe(ro,ri,h)`, `extrude2d([(x,y)...], z0, z1, holes=)`, `revolve([(r,z)...])`, `loft(...)`, `tube([(x,y,z)...], r=)`, `text3d(...)`, `load("f.obj")`. Operations: `add(b, at=)`, `cut(b, at=[...])`, `intersect(b)`, `bevel(vertical|top_rim|all, w)`, `shell(t, open_top=true)`, `move`, `rot(rx,ry,rz)` (degrees, about the origin; Y then Z), `scale`, `mirror(x)`, `pattern_linear(n, step=)`, `on(base)`, `align_z0(z)`, `mat("name", color=(r,g,b))`, `del("name")`. Use macros as `def f(a, b=1) = expr`. Comprehensions take `range(...)` or a list: `[(500 + 1500*i, 0, 0) for i in range(4)]`, `[(x, 0, 0) for x in [0, 900]]`.
 
 Recipes (all evaluated strict-clean, mm):
 ```sculta
@@ -70,11 +70,10 @@ clearance(tank, _working)
 
 ## Common agent errors
 - Forgetting `units("mm")`, so an mm design is modeled 1000 times too large in metres. `.glb` exports in metres, while `.obj` and `.stl` keep model units.
-- Kissing joins: two solids `add`ed at an exact shared face, or a cylinder tangent to a box face. Strict mode rolls these back as non-manifold. Overlap by 0.02.
+- Kissing joins: two solids `add`ed along a shared edge, point or tangent line. Since v0.4.7 `--strict` accepts them as `WT=ok`, but they stay unconnected. `--critique` reports `FLOATING_SHELL`; treat it as a failure unless the part is meant to be several pieces. Overlap by 0.02.
 - Coplanar cutters: through-cuts must be longer than the solid on both sides.
 - `add`-merging separate scene parts to preview them together. Use `--scene` instead.
-- Using `load(..., union=true)`, which v0.4.6 rejects. Touching multi-part `.obj` files fail strict: load parts separately or use `--no-strict` for previews only.
-- Comprehensions over literal lists (`for x in [..]`), which are a syntax error. Use `range`.
+- Passing `union=true` to `load()`, which it rejects. Touching multi-part `.obj` files fail strict: load parts separately or use `--no-strict` for previews only.
 - Only one `--out` per call takes effect. `sculta.run(out=[...])` runs extra calls for you.
 - Delivering a mesh that failed `--strict`, or reading the render instead of `WT`/`NM`/`vol`.
 

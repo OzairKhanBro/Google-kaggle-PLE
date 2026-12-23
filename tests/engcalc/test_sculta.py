@@ -187,10 +187,16 @@ def test_sculta_equipment_compiles_to_triangulated_ifc(sculta_bin, tmp_path):
 
 def test_sculta_equipment_failing_strict_is_rejected(sculta_bin, tmp_path):
     spec = _pump_spec()
-    # side cylinder tangent to the box top: non-manifold, rolled back under --strict
-    spec["elements"][-1]["geometry"]["script"] = PUMP.replace("560", "600")
+    # self-crossing revolve outline: non-manifold, rolled back under --strict
+    spec["elements"][-1]["geometry"]["script"] = 'units("mm")\npump = revolve([(0,0),(500,0),(0,500),(500,500)])\n'
     with pytest.raises(scene.SceneSpecError, match="PMP-1"):
         scene.compile_ifc(spec, tmp_path / "bad.ifc")
+
+
+def test_tangent_join_passes_strict_but_critique_flags_it(sculta_bin):
+    # v0.4.7 accepts a cylinder that only touches the box top; the playbook relies on --critique
+    r = sculta.run(PUMP.replace("560", "600"), critique=True)
+    assert r.ok and any("FLOATING_SHELL" in w for w in r.warnings), r.summary()
 
 
 def test_render_3d_from_spec_and_ifc(sculta_bin, tmp_path):

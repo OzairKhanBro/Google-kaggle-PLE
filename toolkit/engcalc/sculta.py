@@ -1,6 +1,6 @@
 """Sculta geometry kernel wrapper: run Sculta-Pipe scripts, parse the report, read OBJ meshes.
 
-Sculta (``wrong-nebula/sculta``, pinned v0.4.6, GPL-3.0) is a static musl Rust CLI
+Sculta (``wrong-nebula/sculta``, pinned v0.4.7, GPL-3.0) is a static musl Rust CLI
 that evaluates the declarative Sculta-Pipe language into watertight polyhedral
 solids. The harness never links or ships its source: ``install.sh`` downloads
 the binary into ``toolkit/bin/<arch>/sculta`` (sha256-pinned), ``stamp/inject``
@@ -39,7 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
-SCULTA_VERSION = "0.4.6"
+SCULTA_VERSION = "0.4.7"
 _HERE = Path(__file__).resolve()
 UNIT_TO_M = {"m": 1.0, "cm": 0.01, "mm": 0.001, "um": 1e-6, "in": 0.0254, "ft": 0.3048}
 

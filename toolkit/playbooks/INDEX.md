@@ -22,6 +22,7 @@ Taxonomy. discipline: structural, civil, electrical, mechanical, general. delive
 | [mep-routing-ifc](mep-routing-ifc.md) | mechanical | ifc | ifc, dxf, pdf-drawings | Route ducts/pipes/trays around keep-outs, author IFC4 elements, clash check, quantities. |
 | [site-model-ifc](site-model-ifc.md) | civil | ifc | pdf-drawings, dxf, ifc | Site/civil IFC: georeferencing, terrain, pads, grading slopes, utilities, cut/fill. |
 | [3d-modeling-sculta](3d-modeling-sculta.md) | general | ifc, mesh | mixed | Any 3D solid: non-box equipment bodies, enclosures, fittings, 3D previews, mesh export, clearance and section queries via the Sculta kernel. |
+| [3d-rendering-bob](3d-rendering-bob.md) | general | mesh | mixed | Photoreal path-traced stills, GIF or video animation, animated GLB of a 3D model with Bob. Not for geometry checks or clearances. |
 | [drawing-revision-package](drawing-revision-package.md) | general | dxf-revision | dxf, pdf-drawings, png-sheets | Revised sheets with clouds/deltas/revision blocks, cross-sheet coordination, transmittal and change log. |
 | [constraint-register](constraint-register.md) | general | register | mixed | Harvest every requirement into ID/Requirement/Source/Required/Provided/Status/Evidence rows and export. |
 | [memo-writing](memo-writing.md) | general | memo | mixed | Structure, citation, and verification of engineering memos and the final summary message. |

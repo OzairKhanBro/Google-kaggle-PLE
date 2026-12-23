@@ -397,7 +397,8 @@ class Orchestrator:
       card = _sculta_card()
       if card:
         text += ("\n\n## Sculta geometry kernel (3-D solids; `sculta` CLI in bash, `toolkit.engcalc.sculta` in python; "
-                 "playbook `3d-modeling-sculta`)\n" + card)
+                 "playbook `3d-modeling-sculta`; `bob` only for photoreal renders or animation, never for clearances: "
+                 "playbook `3d-rendering-bob`)\n" + card)
     return text
 
   def _agent(self, history: History) -> Agent:
