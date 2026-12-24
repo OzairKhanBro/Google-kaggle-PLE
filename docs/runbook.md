@@ -61,20 +61,20 @@ The server stays on the VM's loopback; a supervised SSH forward over the CLI's b
 
 ### On a Kaggle GPU
 
-Kaggle gives 30 GPU hours a week and sessions of up to 12 hours. The connection is Kaggle's documented "Kaggle Jupyter Server"; no SSH and no public tunnel. Use your one Kaggle account: its terms allow one per person, and its acceptable use policy bans "server farming" and work that is not data science.
+Kaggle gives 30 GPU hours a week and sessions of up to 12 hours. `up` starts an interactive session with the Kaggle CLI's own library and gets its Jupyter address from the reply; no browser, no SSH and no public tunnel. Use your one Kaggle account: its terms allow one per person, and its acceptable use policy bans "server farming" and work that is not data science.
 
-1. Mac: `.venv/bin/python tools/colab_session.py build --tasks roof-deck-design` (the same images serve both).
-2. Browser: a private notebook, accelerator *GPU T4 x2*, internet on, start the session, then *Run > Kaggle Jupyter Server* and copy the *VS Code Compatible URL*. It holds a token, so put it in a file only you can read.
-3. Mac:
+Once: `kaggle auth login` (CLI 2.2.6 or later), and verify your phone number at kaggle.com > Settings. Without that, Kaggle still starts the session but silently gives it neither GPU nor internet; `up` notices and ends it.
 
 ```sh
-.venv/bin/python tools/kaggle_session.py up --url-file FILE
-.venv/bin/python tools/kaggle_session.py eval --tasks roof-deck-design > runs/local/kaggle/eval.log 2>&1   # run, save the logs, stop the server
+.venv/bin/python tools/colab_session.py build --tasks roof-deck-design   # the same images serve both
+.venv/bin/python tools/kaggle_session.py up                              # GPU session, model, tests, connection
+.venv/bin/python tools/kaggle_session.py eval --tasks roof-deck-design > runs/local/kaggle/eval.log 2>&1   # run, save the logs, end the session
+.venv/bin/python tools/kaggle_session.py down                            # ends the session by hand; `eval` does it itself
 ```
 
-4. Browser: *Stop session*. The tools stop the model server, but only this (or the idle limit, 20 to 60 minutes by Kaggle's pages) ends the use of your quota.
+`up` uses the private notebook `stamp-eval` in your account. For a session you started in the browser, pass `up --url-file FILE` with its *VS Code Compatible URL* (it holds a token); such a session you must stop there yourself.
 
-`colab_client.py status` and `colab_watch.py runs/local/kaggle/eval.log` work as with Colab. Logs: `runs/local/kaggle/`; the connection's own log is `runs/local/colab/link.log`. Tested against a local Jupyter server, not yet on Kaggle.
+`colab_client.py status` and `colab_watch.py runs/local/kaggle/eval.log` work as with Colab. Logs: `runs/local/kaggle/`; the connection's own log is `runs/local/colab/link.log`.
 
 ### Colab's rules
 

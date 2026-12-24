@@ -1,16 +1,18 @@
 """One evaluation session on a Kaggle GPU, over Kaggle's documented Jupyter connection (no SSH, no public tunnel).
 
-In the browser, once per session (your own, single Kaggle account; a GPU needs a phone-verified one):
-    a private notebook > Settings: accelerator "GPU T4 x2", internet on > start the session
-    > Run > Kaggle Jupyter Server > copy the "VS Code Compatible URL" (it holds a token: keep it private)
+Needs the Kaggle CLI (`kaggle auth login`, once) and your own, single Kaggle account; a GPU needs a phone-verified one.
 
     python tools/colab_session.py build --tasks T       # Mac only, before the session is started
-    python tools/kaggle_session.py up --url-file FILE   # model server, tests, connection
-    python tools/kaggle_session.py eval --tasks T       # the evaluation; saves the logs and stops the server
-    python tools/kaggle_session.py down                 # stops the server by hand
+    python tools/kaggle_session.py up                   # GPU session, model server, tests, connection
+    python tools/kaggle_session.py eval --tasks T       # the evaluation; saves the logs and ends the session
+    python tools/kaggle_session.py down                 # ends the session by hand
 
-The model, context and port are those of `colab_session.py`, so the images it builds fit. `down` frees the GPU's
-memory, but only "Stop session" in the browser, or Kaggle's idle limit, ends the session and its use of the quota.
+`up` starts an interactive session of the private notebook `stamp-eval` with the CLI's own library; its reply holds the
+session's Jupyter address. The model, context and port are those of `colab_session.py`, so the images it builds fit.
+
+By hand instead: in a private notebook with "GPU T4 x2" and internet on, start the session, copy Run > Kaggle Jupyter
+Server > "VS Code Compatible URL" (it holds a token) into a file and pass `up --url-file FILE`. Such a session is not
+ours to end: `down` stops the server, but only "Stop session" or Kaggle's idle limit ends the use of the quota.
 """
 
 from __future__ import annotations
@@ -18,10 +20,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import json
 import pathlib
 import re
 import secrets
+import subprocess
 import sys
+import tempfile
 import time
 import zlib
 
@@ -32,9 +37,12 @@ from tools.colab_server import Settings, http_json  # noqa: E402
 
 LOGS = ROOT / "runs" / "local" / "kaggle"
 URL = LOGS / "url"  # git-ignored, readable only by you
+SESSION = LOGS / "session.json"  # id of a session that `up` started, so that `down` can end it
+NOTEBOOK, ACCELERATOR = "stamp-eval", "NvidiaTeslaT4"  # Kaggle's name for "GPU T4 x2"
 SERVER = ROOT / "tools" / "colab_server.py"
 HOME = "/tmp/stamp_server"  # on the VM
 START_MINUTES = 20
+SESSION_MINUTES = 15  # Kaggle may queue a GPU session
 
 BOOT = """
 import os, sys
@@ -65,11 +73,95 @@ with open({home!r} + "/boot.log", "wb") as out:
 print(p.pid)
 """
 
+ONLINE = """
+import subprocess
+print("ONLINE" if subprocess.run(["curl", "-sSfL", "-m", "20", "--retry", "2", "-o", "/dev/null", "https://ollama.com/install.sh"],
+                                 capture_output=True).returncode == 0 else "OFFLINE")
+"""
+
 STOP = """
 import subprocess
 for what in ({home!r} + "/boot.py", "ollama"): subprocess.run(["pkill", "-f", what])
 print("stopped")
 """
+
+
+class Kaggle:
+  """The calls of the Kaggle CLI's library that this needs, under the CLI's own login."""
+
+  def __init__(self):
+    try:
+      from kaggle.api.kaggle_api_extended import KaggleApi  # here, because the import itself asks for the login
+    except ImportError:
+      raise SystemExit("The Kaggle CLI is missing: uv pip install 'kaggle>=2.2.6', then `kaggle auth login`") from None
+    self.api = KaggleApi()
+    self.api.authenticate()
+
+  def _call(self, work):
+    import requests
+    try:
+      with self.api.build_kaggle_client() as client:
+        return work(client)
+    except requests.HTTPError as exc:  # its own text may hold an address
+      try:
+        why = exc.response.json()["error"]["message"]
+      except (ValueError, KeyError, TypeError, AttributeError):
+        why = ""
+      raise RuntimeError(f"Kaggle answered {getattr(exc.response, 'status_code', '?')}: {why}") from None
+    except requests.RequestException as exc:
+      raise RuntimeError(f"no answer from Kaggle ({type(exc).__name__})") from None
+
+  def gpu_hours(self) -> float:
+    q = self._call(lambda c: c.kernels.kernels_api_client.get_accelerator_quota_statistics()).gpu_quota
+    return (q.total_time_allowed - q.time_used).total_seconds() / 3600
+
+  def create(self, accelerator: str) -> tuple[int, str]:
+    """Starts a session of the private notebook; returns its id and the operation to wait for."""
+    from kagglesdk.kernels.types.kernels_api_service import ApiCreateKernelSessionRequest
+    slug = f"{self.api.get_config_value('username')}/{NOTEBOOK}"
+    with tempfile.TemporaryDirectory() as tmp:
+      folder = pathlib.Path(tmp)
+      (folder / "code.ipynb").write_text(json.dumps({"cells": [], "nbformat": 4, "nbformat_minor": 5, "metadata": {
+          "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}}}), encoding="utf-8")
+      (folder / "kernel-metadata.json").write_text(json.dumps({
+          "id": slug, "title": NOTEBOOK, "code_file": "code.ipynb", "language": "python", "kernel_type": "notebook",
+          "is_private": True, "enable_gpu": bool(accelerator), "enable_internet": True}), encoding="utf-8")
+      r = subprocess.run([str(pathlib.Path(sys.executable).parent / "kaggle"), "kernels", "push", "-p", tmp, "--no-run"],
+                         capture_output=True, text=True)
+      if r.returncode:
+        raise RuntimeError(f"could not save the notebook: {(r.stdout + r.stderr).strip()[-300:]}")
+    q = ApiCreateKernelSessionRequest()
+    q.slug, q.language, q.kernel_type, q.enable_internet = slug, "python", "notebook", True
+    if accelerator:
+      q.machine_shape = accelerator
+    op = self._call(lambda c: c.kernels.kernels_api_client.create_kernel_session(q))
+    return int(op.metadata["kernelSessionId"]), op.name
+
+  def address(self, operation: str) -> str:
+    """The session's Jupyter address, once the machine is ready."""
+    until = time.monotonic() + SESSION_MINUTES * 60
+    while time.monotonic() < until:
+      op = self._call(lambda c: c.common.operations_client.get_operation(name=operation))
+      if op.done:
+        if op.error and op.error.message:
+          raise RuntimeError(f"Kaggle did not start the session: {op.error.message[:300]}")
+        return op.response["jupyterUrl"]
+      time.sleep(5)
+    raise RuntimeError(f"Kaggle did not start the session within {SESSION_MINUTES} minutes")
+
+  def cancel(self, session: int) -> None:
+    from kagglesdk.kernels.types.kernels_api_service import ApiCancelKernelSessionRequest
+    q = ApiCancelKernelSessionRequest()
+    q.kernel_session_id = session
+    error = self._call(lambda c: c.kernels.kernels_api_client.cancel_kernel_session(q)).error_message
+    if error:
+      raise RuntimeError(f"Kaggle did not end the session: {error[:300]}")
+
+
+def private(path: pathlib.Path, text: str) -> None:
+  path.touch(0o600)
+  path.chmod(0o600)
+  path.write_text(text, encoding="utf-8")
 
 
 def packed(text: str) -> str:
@@ -94,6 +186,9 @@ async def with_kernel(url: str, work):
 
 async def boot(j: jupyter_link.Jupyter, key: str) -> None:
   """Starts the model server and shows its log until it is ready."""
+  if "ONLINE" not in await j.run(ONLINE, 90):
+    raise RuntimeError("the session has no internet, which the model server needs. Kaggle gives internet (and a GPU) only to "
+                       "phone-verified accounts: kaggle.com > Settings > Phone verification")
   env = {"STAMP_KEY": key, "STAMP_MODEL": colab_session.MODEL, "STAMP_CTX": str(colab_session.CONTEXT)}
   files = {"stamp_server.py": packed(SERVER.read_text(encoding="utf-8")), "boot.py": packed(BOOT)}
   pid = int((await j.run(LAUNCH.format(home=HOME, files=files, env=env))).split()[-1])
@@ -117,17 +212,27 @@ async def boot(j: jupyter_link.Jupyter, key: str) -> None:
   raise RuntimeError(f"the server was not ready after {START_MINUTES} minutes")
 
 
-def up(url_file: pathlib.Path | None) -> int:
+def up(url_file: pathlib.Path | None, accelerator: str = ACCELERATOR) -> int:
   LOGS.mkdir(parents=True, exist_ok=True)
+  if SESSION.is_file():
+    raise SystemExit("A session started earlier may still be running. Use it, or run `down` first.")
+  kaggle = None
   if url_file is not None:
-    URL.touch(0o600)
-    URL.chmod(0o600)
-    URL.write_text(url_file.read_text(encoding="utf-8").strip(), encoding="utf-8")
-  if not URL.is_file():
-    raise SystemExit("No session address yet. See the top of this file for how to get it, then pass --url-file.")
+    private(URL, url_file.read_text(encoding="utf-8").strip())
+  else:
+    kaggle = Kaggle()
+    hours = kaggle.gpu_hours()
+    print(f"quota: {hours:.1f} GPU hours left this week", flush=True)
+    if hours * 60 < colab_session.RUN_MINUTES:
+      raise SystemExit(f"Only {hours:.1f} GPU hours are left, so Kaggle would cut the run off. Wait for the weekly refill.")
   colab_session.stop_helpers()  # the two session kinds share the local port
   key = secrets.token_hex(24)
   try:
+    if kaggle is not None:
+      print(f"starting a Kaggle session ({accelerator})", flush=True)
+      session, operation = kaggle.create(accelerator)
+      private(SESSION, str(session))  # before anything else can fail
+      private(URL, kaggle.address(operation))
     asyncio.run(with_kernel(URL.read_text(encoding="utf-8"), lambda j: boot(j, key)))
     colab_session.spawn("link", [sys.executable, str(ROOT / "tools" / "jupyter_link.py"), str(URL), str(colab_session.PORT),
                                  str(Settings().gateway_port)])
@@ -161,6 +266,16 @@ def down() -> int:
       code = 1
   colab_session.stop_helpers()
   colab_client.STATE.unlink(missing_ok=True)
+  if SESSION.is_file():
+    try:
+      Kaggle().cancel(int(SESSION.read_text(encoding="utf-8")))
+      SESSION.unlink()
+      URL.unlink(missing_ok=True)
+      print("the Kaggle session is ended", flush=True)
+      return 0
+    except RuntimeError as exc:
+      print(exc, flush=True)
+      code = 1
   print('Now press "Stop session" in Kaggle: until then, or until its idle limit, the session uses your GPU quota.', flush=True)
   return code
 
@@ -184,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   sub = ap.add_subparsers(dest="what", required=True)
   p = sub.add_parser("up")
-  p.add_argument("--url-file", type=pathlib.Path, help='file with the "VS Code Compatible URL"; kept for the later commands')
+  p.add_argument("--url-file", type=pathlib.Path, help='use a session you started in the browser: file with its "VS Code Compatible URL"')
   p = sub.add_parser("eval", help="further options as for `colab_client.py run`")
   p.add_argument("--stop-after", type=float, metavar="MIN", help="end the run early (no score)")
   sub.add_parser("down")

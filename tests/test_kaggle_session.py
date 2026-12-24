@@ -120,3 +120,84 @@ def test_the_session_address_is_private_and_never_printed(monkeypatch, tmp_path)
     assert kaggle_session.main(["up", "--url-file", str(given)]) == 1
   assert "FAILED" in out.getvalue() and "SECRET" not in out.getvalue()
   assert (tmp_path / "k" / "url").stat().st_mode & 0o077 == 0
+
+
+class FakeKaggle:
+  """The CLI library's calls, in the shape Kaggle answered on 2026-12-24."""
+
+  def __init__(self, hours=30.0, broken="", cancel_error=""):
+    self.hours, self.broken, self.cancel_error, self.calls = hours, broken, cancel_error, []
+
+  def gpu_hours(self):
+    return self.hours
+
+  def create(self, accelerator):
+    self.calls.append(("create", accelerator))
+    return 77, "operations/create-kernel-session/77"
+
+  def address(self, operation):
+    if self.broken:
+      raise RuntimeError(self.broken)
+    return "https://127.0.0.1:9/k/77/SECRET/proxy"
+
+  def cancel(self, session):
+    self.calls.append(("cancel", session))
+    if self.cancel_error:
+      raise RuntimeError(self.cancel_error)
+
+
+@pytest.fixture
+def cli(monkeypatch, tmp_path):
+  def use(**kw):
+    fake = FakeKaggle(**kw)
+    monkeypatch.setattr(kaggle_session, "Kaggle", lambda: fake)
+    return fake
+  monkeypatch.setattr(kaggle_session, "LOGS", tmp_path)
+  monkeypatch.setattr(kaggle_session, "URL", tmp_path / "url")
+  monkeypatch.setattr(kaggle_session, "SESSION", tmp_path / "session.json")
+  monkeypatch.setattr(colab_session, "stop_helpers", lambda: None)
+  monkeypatch.setattr(kaggle_session.colab_client, "STATE", tmp_path / "state")
+  return use
+
+
+@pytest.mark.parametrize("broken", ["", "no address"])
+def test_a_session_started_by_the_cli_is_ended_when_the_start_fails(cli, tmp_path, capsys, broken):
+  fake = cli(broken=broken)  # without `broken` the address itself does not answer
+  assert kaggle_session.main(["up"]) == 1
+  assert fake.calls == [("create", "NvidiaTeslaT4"), ("cancel", 77)]
+  assert not (tmp_path / "session.json").exists() and not (tmp_path / "url").exists()
+  assert "SECRET" not in capsys.readouterr().out
+
+
+def test_a_failed_cancel_is_reported_and_can_be_tried_again(cli, tmp_path, capsys):
+  cli(cancel_error="HTTP 503")
+  (tmp_path / "session.json").write_text("77")
+  assert kaggle_session.main(["down"]) == 1
+  assert "Stop session" in capsys.readouterr().out and (tmp_path / "session.json").exists()
+  fake = cli()
+  assert kaggle_session.main(["down"]) == 0
+  assert fake.calls == [("cancel", 77)] and "Stop session" not in capsys.readouterr().out
+
+
+def test_no_session_without_the_quota_for_a_run_or_beside_a_running_one(cli, tmp_path):
+  fake = cli(hours=1.0)
+  with pytest.raises(SystemExit, match="1.0 GPU hours"):
+    kaggle_session.main(["up"])
+  fake.hours = 30.0
+  (tmp_path / "session.json").write_text("77")
+  with pytest.raises(SystemExit, match="down"):
+    kaggle_session.main(["up"])
+  assert fake.calls == []
+
+
+async def test_a_session_without_internet_fails_at_once_and_says_why():
+  class Offline:
+    ran = []
+
+    async def run(self, code, timeout=60):
+      self.ran.append(code)
+      return "OFFLINE"
+
+  with pytest.raises(RuntimeError, match="phone-verified"):
+    await kaggle_session.boot(Offline(), "key")
+  assert Offline.ran == [kaggle_session.ONLINE], "nothing was started"
