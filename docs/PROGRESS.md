@@ -85,6 +85,7 @@ Status key: [ ] todo, [~] in progress, [x] done
   - smaller: `pip install` for a missing package (the error now names `hpython`), MCP tools offered without an MCP server, `task.md` read although it is the instruction.
   An offline rehearsal (real orchestrator, mirror and task image, scripted model) delivered an accepted package with the same kind of scripts. Not yet run with the model.
   Free Colab quota: 5,672 at 05:00, 610 at 10:28 (thousandths of a compute unit; a T4 costs 1.32 an hour), refill 2026-12-25 04:55. `up` now checks it. A short diagnostic session at 10:47 was refused (HTTP 503, no T4), so commit 3c610b2 has not run with the model yet.
+- [~] D1e Kaggle GPU route (2026-12-24): `tools/kaggle_session.py` and `tools/jupyter_link.py` carry the model server's port over Kaggle's documented Jupyter connection. Rehearsed end to end against a local Jupyter server with a stand-in model (parallel streams, a dropped web socket, hang-ups, failures). Not yet run on Kaggle: it needs a session the user starts in the browser. Free Colab is on hold: its FAQ bans SSH on free sessions, which our connection uses, and switching accounts to get around the limits.
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.

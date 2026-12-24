@@ -173,7 +173,7 @@ def end_group(proc: subprocess.Popen) -> None:
       continue
 
 
-def evaluate(argv: list[str], stop_after: float | None = None) -> int:
+def evaluate(argv: list[str], stop_after: float | None = None, save=None, release=None, tries: int = 10) -> int:
   """`colab_client.py run`, then the logs, then the release, which happens however the first two end.
 
   `stop_after` minutes ends the run early, for a look at the first phases on a short quota (no score).
@@ -190,10 +190,10 @@ def evaluate(argv: list[str], stop_after: float | None = None) -> int:
       if proc.poll() is None:
         end_group(proc)
     print(f"eval rc {code}", flush=True)
-    save_logs(LOGS / time.strftime("server-%Y%m%d-%H%M%S"))
+    (save or (lambda: save_logs(LOGS / time.strftime("server-%Y%m%d-%H%M%S"))))()
   finally:
-    for n in range(1, 11):  # a dropped network must not leave the GPU allocated
-      if down() == 0:
+    for n in range(1, tries + 1):  # a dropped network must not leave the GPU allocated
+      if (release or down)() == 0:
         break
       print(f"release attempt {n} failed; trying again", flush=True)
       time.sleep(30)

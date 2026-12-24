@@ -59,6 +59,27 @@ uv tool install google-colab-cli && colab sessions        # once: install and lo
 
 The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. `build` freezes the current commit in `~/.cache/plebench/stamp-entry` and `run` evaluates that copy; after a harness change, commit and `build` again. The free quota is about 4 hours of T4 a day and one run takes about 75 minutes; `up` prints what is left and refuses when a run would not fit (`--minutes N` for a shorter session). During a run the harness writes every tool call to `/tmp/stamp/out/*/trace.log` in the `plebench-serve-*` container. The server releases the GPU after 12 idle minutes. Logs: `runs/local/colab/`; `eval` saves the full server logs there in `server-<time>/`. `colab_client.py logs` shows at most 500 lines.
 
+### On a Kaggle GPU
+
+Kaggle gives 30 GPU hours a week and sessions of up to 12 hours. The connection is Kaggle's documented "Kaggle Jupyter Server"; no SSH and no public tunnel. Use your one Kaggle account: its terms allow one per person, and its acceptable use policy bans "server farming" and work that is not data science.
+
+1. Mac: `.venv/bin/python tools/colab_session.py build --tasks roof-deck-design` (the same images serve both).
+2. Browser: a private notebook, accelerator *GPU T4 x2*, internet on, start the session, then *Run > Kaggle Jupyter Server* and copy the *VS Code Compatible URL*. It holds a token, so put it in a file only you can read.
+3. Mac:
+
+```sh
+.venv/bin/python tools/kaggle_session.py up --url-file FILE
+.venv/bin/python tools/kaggle_session.py eval --tasks roof-deck-design > runs/local/kaggle/eval.log 2>&1   # run, save the logs, stop the server
+```
+
+4. Browser: *Stop session*. The tools stop the model server, but only this (or the idle limit, 20 to 60 minutes by Kaggle's pages) ends the use of your quota.
+
+`colab_client.py status` and `colab_watch.py runs/local/kaggle/eval.log` work as with Colab. Logs: `runs/local/kaggle/`; the connection's own log is `runs/local/colab/link.log`. Tested against a local Jupyter server, not yet on Kaggle.
+
+### Colab's rules
+
+Checked 2026-12-24 in Colab's FAQ: several accounts to get around usage limits are banned for everybody. Remote control such as SSH is not allowed on free sessions without a positive compute unit balance, and `colab_session.py` connects over `colab ssh`. So use it with paid units on one account.
+
 ### From the notebook
 
 `tools/colab_ollama_server.ipynb` serves the model from a Colab GPU; Docker, the harness and the grader run on the Mac. The notebook is generated: edit `tools/colab_server.py` or `tools/build_colab_notebook.py`, then run `python tools/build_colab_notebook.py`.
