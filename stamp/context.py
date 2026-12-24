@@ -23,7 +23,9 @@ import os
 import re
 from typing import Any
 
-KEEP_RECENT = 12  # stage 1 leaves this many newest messages alone
+KEEP_RECENT = 12  # stage 1 leaves this many newest messages alone,
+KEEP_RECENT_SHARE = 0.35  # or fewer once they fill this share of `compact_at_tokens`,
+KEEP_RECENT_MIN = 4  # but never fewer than these
 KEEP_TAIL = 8  # stage 2 keeps this many newest messages verbatim
 SHRINK_CHARS = 400
 MIN_SAVING = 0.15  # stage 1 runs only when it frees at least this share of `compact_at_tokens`
@@ -99,8 +101,12 @@ class History:
       self._scale = min(2.5, max(0.7, prompt_tokens / raw))
 
   def _raw_tokens(self) -> float:
+    return self._tokens(self.messages)
+
+  @staticmethod
+  def _tokens(messages: list[dict[str, Any]]) -> float:
     total = 0.0
-    for m in self.messages:
+    for m in messages:
       content = m.get("content")
       if isinstance(content, list):
         for part in content:
@@ -150,7 +156,14 @@ class History:
     return changed
 
   def _old(self) -> list[dict[str, Any]]:
-    return self.messages[: max(0, len(self.messages) - KEEP_RECENT)]
+    """The messages stage 1 may shrink: all but the newest few."""
+    room, kept = KEEP_RECENT_SHARE * int(self.cfg.compact_at_tokens), 0
+    for m in reversed(self.messages[-KEEP_RECENT:]):
+      room -= self._tokens([m]) * self._scale
+      if room < 0 and kept >= KEEP_RECENT_MIN:
+        break
+      kept += 1
+    return self.messages[: len(self.messages) - kept]
 
   def _stage1_saving(self) -> float:
     """Tokens stage 1 would free now."""

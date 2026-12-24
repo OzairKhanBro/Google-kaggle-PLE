@@ -24,20 +24,20 @@ def test_docgraph_env_knob():
 def test_cloud_gemma4_uses_its_full_window():
   """D1 wind shakedown: Ollama-cloud gemma4:31b got the 32k local window and compacted every turn."""
   cfg = config.Config.from_env({"MODEL_NAME": "gemma4:31b", "MODEL_BASE_URL": "https://ollama.com/v1"})
-  assert cfg.compact_at_tokens == int(262144 * 0.55)
-  assert cfg.hard_compact_at == int(262144 * 0.75) - cfg.max_output_tokens
+  assert cfg.hard_compact_at == int(262144 * 0.85) - 32000
+  assert cfg.compact_at_tokens == int(cfg.hard_compact_at * 0.75)
 
 
 def test_local_gemma4_keeps_the_ollama_default_window():
   cfg = config.Config.from_env({"MODEL_NAME": "gemma4:26b", "MODEL_BASE_URL": "http://localhost:11434/v1"})
-  assert cfg.hard_compact_at == int(32768 * 0.75) - 32768 // 4
+  assert cfg.hard_compact_at == int(32768 * 0.85) - 32768 // 8
 
 
 def test_context_window_override():
   cfg = config.Config.from_env({"MODEL_NAME": "gemma4:26b", "MODEL_BASE_URL": "http://localhost:11434/v1",
                                 "STAMP_CONTEXT_WINDOW": "131072"})
   assert cfg.context_window == 131072
-  assert cfg.hard_compact_at == int(131072 * 0.75) - cfg.max_output_tokens
+  assert cfg.hard_compact_at == int(131072 * 0.85) - cfg.max_output_tokens
 
 
 def test_model_name_falls_back_to_model_api():

@@ -131,12 +131,14 @@ class Config:
       values[field.name] = _parse(field.type, raw, field.default)
     window = values.get("context_window") or _context_window(values["model_name"], values["base_url"])
     if window is not None:
-      output = values.setdefault("max_output_tokens", min(cls.max_output_tokens, window // 4))
+      # Small windows: a summary costs minutes on a slow server and the files are read again after it, so use
+      # most of the window, keep single results small, and let the free trimming step act well before a summary.
+      output = values.setdefault("max_output_tokens", min(cls.max_output_tokens, window // 8))
+      values.setdefault("hard_compact_at", min(cls.hard_compact_at, max(1024, int(window * 0.85) - output)))
       values.setdefault("compact_at_tokens", min(cls.compact_at_tokens, int(window * 0.55)))
-      values.setdefault("hard_compact_at", min(cls.hard_compact_at, max(1024, int(window * 0.75) - output)))
-      values.setdefault("result_chars", min(cls.result_chars, window // 4))  # one result stays under ~1/8 of the window
+      values.setdefault("result_chars", min(cls.result_chars, window // 8))
       if "STAMP_COMPACT_AT_TOKENS" not in env:
-        values["compact_at_tokens"] = min(values["compact_at_tokens"], values["hard_compact_at"])
+        values["compact_at_tokens"] = min(values["compact_at_tokens"], int(values["hard_compact_at"] * 0.75))
     return cls(**values)
 
 

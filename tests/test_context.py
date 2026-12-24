@@ -58,9 +58,9 @@ async def test_no_compaction_below_threshold():
 
 
 async def test_stage1_shrinks_old_tool_results_only(tmp_path):
-  cfg = tmp_cfg(tmp_path, compact_at_tokens=5000, hard_compact_at=10_000_000)
+  cfg = tmp_cfg(tmp_path, compact_at_tokens=11000, hard_compact_at=10_000_000)
   h = filled(cfg, n_tools=20, size=2000)  # ~ 20*2000/3.5 = 11.4k tokens
-  assert h.estimate_tokens() > 5000
+  assert h.estimate_tokens() > 11000
   before = copy.deepcopy(h.messages)
   assert await h.maybe_compact(llm=None) is True
   assert len(h.messages) == len(before) == 42
@@ -167,5 +167,25 @@ def test_estimate_follows_the_reported_prompt_size():
 
 def test_small_windows_get_smaller_results_and_summaries():
   cfg = Config.from_env({"MODEL_NAME": "gemma4:12b", "STAMP_CONTEXT_WINDOW": "49152"})
-  assert cfg.result_chars == 12288
+  assert cfg.result_chars == 6144
   assert Config.from_env({"MODEL_NAME": "gemini-4-neon"}).result_chars == 20000
+
+
+async def test_small_window_trims_before_it_summarises(tmp_path):
+  """Colab run 2026-12-24 (64k window): trimming and summarising shared one threshold, so it only summarised."""
+  cfg = Config.from_env({"MODEL_NAME": "gemma4:12b", "STAMP_CONTEXT_WINDOW": "65536"})
+  cfg.out_dir = str(tmp_path)
+  assert cfg.hard_compact_at > 0.65 * 65536 and cfg.compact_at_tokens < cfg.hard_compact_at
+  h = History(cfg)
+  h.set_system("s" * 4000)
+  h.set_task("t" * 25000)
+  h.observe(18000)  # numeric text: real tokens run well above the estimate
+  trims = 0
+  for k in range(40):
+    before = str(h.messages)
+    await h.maybe_compact(None)
+    trims += str(h.messages) != before and h.compactions == 0
+    h.append({"role": "assistant", "content": "a" * 300})
+    h.append({"role": "tool", "tool_call_id": str(k), "content": "7" * cfg.result_chars})
+  assert trims >= 2, "old results are trimmed first"
+  assert h.compactions <= 3, "200k tokens of reads through a 64k window: one summary per ~13 reads, not per ~6"
