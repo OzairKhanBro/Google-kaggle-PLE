@@ -98,6 +98,7 @@ class Reply:
   usage: Usage
   finish_reason: str
   raw_message: dict[str, Any]  # the assistant message to append to the history
+  thinking: str = ""  # never sent back as such; the agent quotes it when a reply was cut off
 
 
 class ContextFull(Exception):
@@ -169,6 +170,22 @@ def marked(messages: list[dict[str, Any]], claude: bool) -> list[dict[str, Any]]
     else:
       out[i] = {**m, "cache_control": CACHE_MARK}
   return out
+
+
+class Speed:
+  """Tokens per second the endpoint reads (uncached) and writes, from replies that did nearly only one of the two."""
+
+  def __init__(self):
+    self.read = self.write = 0.0  # 0 = not seen yet
+
+  def see(self, usage: Usage, secs: float) -> None:
+    fresh, out = usage.input_tokens - usage.cache_read_tokens, usage.output_tokens
+    if secs <= 0:
+      return
+    if fresh >= 5000 and out <= fresh / 100:
+      self.read = fresh / secs
+    elif out >= 50 and fresh <= 5 * out:
+      self.write = out / secs
 
 
 class _Accumulator:
@@ -248,6 +265,7 @@ class LLM:
     self.claude = "claude" in self.model.lower()
     self.waits: tuple[int, ...] = RETRY_WAITS
     self.cost_usd = 0.0
+    self.speed = Speed()
     self.total = Usage()
     self.calls: list[dict[str, Any]] = []  # one record per chat(), for tests and logs
     self.token_limit = "max_completion_tokens"  # `max_tokens` once refused
@@ -312,6 +330,7 @@ class LLM:
       reply = self._replay(tool_choice)
     else:
       reply = await self._complete(messages, tools, effort, max_output_tokens, tool_choice, deadline)
+    self.speed.see(reply.usage, time.monotonic() - start)
     usd = _price(self.model, reply.usage)
     self.cost_usd += usd
     self.total = Usage(
@@ -486,6 +505,7 @@ class LLM:
         ),
         finish_reason=acc.finish or "stop",
         raw_message=_replayable(acc.message()),
+        thinking=acc.reasoning.strip(),
     )
 
   # --- fake route -----------------------------------------------------------------

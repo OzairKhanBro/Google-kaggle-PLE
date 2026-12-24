@@ -34,6 +34,8 @@ from stamp.tools import ToolResult
 
 WRAP_UP_SEC = 150
 WRAP_UP_TOKENS = 6000
+WRAP_UP_ANSWER = 1500  # tokens a useful last answer takes; a slow model gets the time to write them
+WRAP_UP_SHARE = 0.6  # but the wrap-up never takes more of a phase than this
 MAX_BATCH_IMAGES = 4
 MAX_NUDGES = 3
 PARALLEL_TOOLS = frozenset({"read_file", "view_image", "doc_find", "doc_neighbors", "clause_find", "playbook",
@@ -46,7 +48,7 @@ PARTIAL_CHARS = 9000
 LOST_SEC = 60  # a reply that ran this long and left nothing is worth telling the model about
 LOST_MESSAGE = ("[harness] Your last reply was cut off after {secs} s and nothing of it was saved: the file or script in it was too "
                 "long to write in one call. Write it in parts of at most 100 lines each, the most important part first.")
-PARTIAL_MESSAGE = ("[harness] Your last reply was cut off by the clock. This is what you had worked out in it; build on it and do not "
+PARTIAL_MESSAGE = ("[harness] Your last reply was cut off {why}. This is what you had worked out in it; build on it and do not "
                    "start over:\n{partial}")
 REPEAT_MESSAGE = ("\n[harness] This is read {n} of exactly this content. Older results are trimmed from the conversation, so reading "
                   "again does not keep them: save the values you need from it now with `note` (notes are kept), then move on "
@@ -99,8 +101,14 @@ class Agent:
     last_text = ""
     wrapped = False
     nudges = 0
-    wrap_window = min(WRAP_UP_SEC, max(1, (deadline - time.monotonic()) / 3))
+    length = max(3, deadline - time.monotonic())
+    wrap_effort = getattr(self.cfg, "effort_wrap_up", "") or "low"
+    self._size = 0
+    is_product = wrap_up != WRAP_UP_MESSAGE  # a plan or a verdict; the builder's product is its files, not its last words
     while True:
+      reread, writing = self._wrap_cost(effort, wrap_effort) if is_product else (0.0, 0.0)
+      # the last call runs from `cut_at`, 0.7 of the window before the deadline
+      wrap_window = max(min(WRAP_UP_SEC, length / 3), min(WRAP_UP_SHARE * length, (reread + writing) / 0.7))
       if pause_at is not None and (time.monotonic() >= pause_at or (pause_when and pause_when())):
         self.paused = True
         return last_text
@@ -114,7 +122,8 @@ class Agent:
       await history.maybe_compact(self.llm)
       # a pause waits for the running reply: cutting it there would throw a half-written file away
       cut_at = deadline if wrap else deadline - 0.7 * wrap_window
-      reply = await self._chat(tools, (getattr(self.cfg, "effort_wrap_up", "") or "low") if wrap else effort, "none" if wrap else "auto", phase, cut_at)
+      self._answer_tokens = self._fitting(left - reread) if is_product else WRAP_UP_TOKENS
+      reply = await self._chat(tools, wrap_effort if wrap else effort, "none" if wrap else "auto", phase, cut_at)
       if reply is None and not wrap and deadline - time.monotonic() > 1:
         continue  # cut inside the wrap-up window: the next turn is the wrap-up
       if reply is None:
@@ -122,14 +131,19 @@ class Agent:
         return self._cut_text or last_text
       self.steps += 1
       history.observe(reply.usage.input_tokens)
+      self._size = reply.usage.input_tokens + reply.usage.output_tokens
       as_text = bool(TEXT_CALL_RE.match(reply.text or ""))
       cut = reply.finish_reason == "length" or not (reply.text or "").strip() or as_text
       if cut and not reply.tool_calls and not wrap and nudges < MAX_NUDGES:
         nudges += 1
         history.append({**reply.raw_message, "content": reply.raw_message.get("content") or "(no answer)"})
-        history.append({"role": "user", "content": CUT_MESSAGE.format(
+        message = CUT_MESSAGE.format(
             what="a tool call written as text instead of a real one" if as_text else
-            "cut off at the output limit" if reply.finish_reason == "length" else "empty")})
+            "cut off at the output limit" if reply.finish_reason == "length" else "empty")
+        if reply.finish_reason == "length" and len(reply.thinking) >= 200:  # minutes of work on a slow model
+          message = (PARTIAL_MESSAGE.format(why="at the output limit", partial=reply.thinking[-PARTIAL_CHARS:])
+                     + "\n[harness] You have thought enough about this: make the next tool call now, in a small step.")
+        history.append({"role": "user", "content": message})
         continue
       nudges = 0
       history.append(reply.raw_message)
@@ -143,9 +157,28 @@ class Agent:
         self.paused = pause_at is not None  # error breaker ends the run like a cut-off
         return last_text
 
+  def _wrap_cost(self, effort: str, wrap_effort: str) -> tuple[float, float]:
+    """Seconds the last answer needs, as measured on this endpoint: `(reading the prompt again, writing)`.
+
+    Turning thinking off changes the start of the prompt, so nothing of it is cached. D1f: 80 of the 101 s of the plan's
+    wrap-up went into that, and a server that sends a reply only when it is complete leaves nothing of a cut one.
+    """
+    speed = getattr(self.llm, "speed", None)
+    if speed is None:
+      return 0.0, 0.0
+    again = (effort == "none") != (wrap_effort == "none")
+    return (self._size / speed.read if again and speed.read else 0.0), (WRAP_UP_ANSWER / speed.write if speed.write else 0.0)
+
+  def _fitting(self, seconds: float) -> int:
+    """Output limit for a last answer that has `seconds` to write: one that ends at its limit is delivered, a cut one is not."""
+    speed = getattr(self.llm, "speed", None)
+    if speed is None or not speed.write:
+      return WRAP_UP_TOKENS
+    return min(WRAP_UP_TOKENS, max(300, int(0.9 * seconds * speed.write)))
+
   async def _chat(self, tools, effort, tool_choice, phase, deadline) -> Reply | None:
     limit = int(self.cfg.max_output_tokens)
-    kwargs = dict(effort=effort, max_output_tokens=min(limit, WRAP_UP_TOKENS) if tool_choice == "none" else limit,
+    kwargs = dict(effort=effort, max_output_tokens=min(limit, self._answer_tokens) if tool_choice == "none" else limit,
                   tool_choice=tool_choice, phase=phase, deadline=deadline)
     began = time.monotonic()
     for attempt in (1, 2):
@@ -162,7 +195,7 @@ class Agent:
         if tool_choice == "none":  # the wrap-up itself: an unfinished last answer is better than none
           self._cut_text = str(getattr(exc, "text", "") or "")
         elif len(partial) >= 200:  # minutes of work on a slow model
-          self.history.append({"role": "user", "content": PARTIAL_MESSAGE.format(partial=partial[-PARTIAL_CHARS:])})
+          self.history.append({"role": "user", "content": PARTIAL_MESSAGE.format(why="by the clock", partial=partial[-PARTIAL_CHARS:])})
         elif time.monotonic() - began >= LOST_SEC:
           self.history.append({"role": "user", "content": LOST_MESSAGE.format(secs=int(time.monotonic() - began))})
         return None

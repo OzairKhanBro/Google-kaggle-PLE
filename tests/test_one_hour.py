@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from stamp.agent import WRAP_UP_MESSAGE, Agent
 from stamp.config import Config
 from stamp.context import History
 from stamp.ledger import Ledger
-from stamp.llm import Reply, ToolCall, Usage
+from stamp.llm import Reply, Speed, ToolCall, Usage
 from stamp.tools import Toolbox, ToolResult
 from tests.fakes import ExecSession, FakeSession
 from tests.test_orchestrator import DELIVERABLES, TOTAL, Briefing, make, phase_calls, user_texts
@@ -130,6 +131,16 @@ async def test_cut_or_empty_reply_is_not_done(tmp_path):
   llm = Scripted(*[say("")] * 10)
   assert await go(agent_for(tmp_path, llm, Slow())) == ""
   assert llm.n == 4, "the nudges are bounded"
+
+
+async def test_the_thinking_of_a_reply_that_hit_the_output_limit_is_given_back(tmp_path):
+  """D1f: two replies of 6,144 tokens were all thinking; 13 minutes of work was lost."""
+  spent = dataclasses.replace(say("", "length"), thinking="x" * 20000 + " zone 3 needs 20 gage")
+  a = agent_for(tmp_path, Scripted(spent, say("Delivered memo.md.")), Slow())
+  await go(a)
+  told = a.history.messages[3]["content"]
+  assert "zone 3 needs 20 gage" in told and "output limit" in told and len(told) < 10000
+
 
 
 async def test_failing_commands_trip_the_breaker(tmp_path):
@@ -574,6 +585,47 @@ async def test_a_tool_call_written_as_text_is_not_an_answer(tmp_path):
   a = agent_for(tmp_path, llm, Slow())
   assert await go(a) == "M = 156 kNm" and "written as text" in a.history.messages[3]["content"]
   assert await go(agent_for(tmp_path, Scripted(say("Call: the owner asked for 3 spans.")), Slow())) == "Call: the owner asked for 3 spans."
+
+
+class SlowModel(Scripted):
+  """Speeds of run D1f: a T4 that reads 492 and writes 16 tokens a second, 39k tokens in the conversation."""
+
+  def __init__(self, *replies):
+    super().__init__(*replies)
+    self.speed, self.asked = Speed(), []
+    self.speed.see(Usage(36081, 0, 20), 73.3)
+    self.speed.see(Usage(39121, 39056, 2014), 121.8)
+
+  async def chat(self, messages, tools, **kw):
+    self.asked.append((kw["tool_choice"], kw["deadline"] - time.monotonic(), kw["max_output_tokens"]))
+    return await super().chat(messages, tools, **kw)
+
+
+def read_once():
+  return dataclasses.replace(call(("read_file", {"k": 1})), usage=Usage(39000, 38900, 61))
+
+
+async def test_a_plan_gets_the_time_to_read_the_prompt_again_and_to_be_written(tmp_path):
+  llm = SlowModel(read_once(), say("plan"))
+  a = agent_for(tmp_path, llm, Slow(), effort_wrap_up="none")
+  await a.run("s", "u", role="ro", effort="high", deadline=time.monotonic() + 432, wrap_up="write the plan, {secs} s")
+  left = 432 - llm.asked[1][1]  # what remains for the plan itself when the thinking is cut
+  assert 39061 / 492 + 1500 / 16.6 < left < 0.6 * 432
+  # the wrap-up call itself: its answer ends before the clock does
+  llm = SlowModel(read_once(), say("plan"))
+  a = agent_for(tmp_path, llm, Slow(), effort_wrap_up="none")
+  a._size = 39061
+  reread, _ = a._wrap_cost("high", "none")
+  assert reread == pytest.approx(79.4, abs=1) and a._wrap_cost("none", "none")[0] == 0
+  assert a._fitting(181 - reread) / llm.speed.write < 181 - reread
+  assert a._fitting(-5) == 300
+
+
+async def test_the_builder_loses_no_time_to_a_long_last_message(tmp_path):
+  llm = SlowModel(read_once(), say("done"))
+  a = agent_for(tmp_path, llm, Slow(), effort_wrap_up="none")
+  await a.run("s", "u", role="rw", effort="medium", deadline=time.monotonic() + 1800)
+  assert 1800 - llm.asked[1][1] == pytest.approx(105, abs=2)
 
 
 async def test_wrap_up_asks_each_role_for_its_own_result(tmp_path, monkeypatch):
