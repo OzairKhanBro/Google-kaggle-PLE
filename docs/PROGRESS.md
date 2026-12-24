@@ -76,6 +76,15 @@ Status key: [ ] todo, [~] in progress, [x] done
   - 4 of 6 workbook sheets held only a header row and were not reported; they are now a placeholder;
   - the connection dropped at 07:50 and Colab refused reconnects (HTTP 429) for about 2 min, which cost the builder about 4 min. `colab_session.py` now clears the dead client first. The live test failed because the network was down, so this is unproven.
   Open: 8 checkpoints instead of 32 keep the RAM safe, but after a trim the server reads the whole prompt again (11 times, 761 s, 26% of the model time). More checkpoints (170 MB each) or fewer trims need a GPU run to compare.
+- [x] D1d third Colab run (2026-12-24 09:21): same task, model and GPU, harness commit 77a48f7, context 131,072, 66 min. **Score 0.0, nothing delivered.** 39 requests, 1.63M input tokens (96% cached), 21k output.
+  Works: the prompt cache (1 full read of the prompt instead of 11, no trims, 7.1 GB RAM free or more), 14 source documents in the first message (no document read twice), an unfinished package goes back to the builder in 0 s (3 times), GPU released and logs saved without a person.
+  Causes, fixed afterwards with tests:
+  - `hpython` runs beside the harness, where the task's folder does not exist. All 10 build scripts used the paths of the instruction and failed with "Read-only file system". The paths now work there, and what a script writes is copied to the task container;
+  - 6 cut-off replies took 2,324 s, 59% of the run, and left nothing. The skeleton window and the 60% build limit cut files in the middle of the writing. Now a pause waits for the running reply, the build limit ends only a finished package, one reply is at most 6,144 tokens (about 6.5 min), and the thinking of a cut-off reply is given back to the model as a harness note;
+  - Gemma's thinking is only on or off, so a "low" wrap-up was all thinking: the plan was empty after 448 s. Gemma wrap-ups now send "none";
+  - smaller: `pip install` for a missing package (the error now names `hpython`), MCP tools offered without an MCP server, `task.md` read although it is the instruction.
+  An offline rehearsal (real orchestrator, mirror and task image, scripted model) delivered an accepted package with the same kind of scripts. Not yet run with the model.
+  Free Colab quota: 5,672 at 05:00, 610 at 10:28 (thousandths of a compute unit; a T4 costs 1.32 an hour), refill 2026-12-25 04:55. `up` now checks it.
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.

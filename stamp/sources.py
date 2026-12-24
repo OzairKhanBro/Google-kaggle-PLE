@@ -22,7 +22,7 @@ TEXT_EXT = {".md", ".txt", ".csv"}
 PACK_EXT = TEXT_EXT | {".pdf", ".docx", ".xlsx", ".xlsm"}
 SKIP_DIRS = {"tools", ".apps_data", "node_modules", "__pycache__", ".git"}
 SUPERSEDED = re.compile(r"^(?:\d+[_\- ]*)?(?:archived?|superseded|obsolete|old|void(?:ed)?)$", re.I)
-CHARS_PER_TOKEN = 2.2  # numeric engineering text
+CHARS_PER_TOKEN = 2.8  # numeric text is 2.2, whole project documents measured 3.3
 MAX_FILE_BYTES = 20 * 2**20
 MAX_FILES = 200
 MAX_LISTED = 40
@@ -64,7 +64,7 @@ def _squash(text: str) -> str:
 
 def pack(root: str, workdir: str, instruction: str, budget: int) -> Pack:
   """The documents under the mirror `root` that fit in `budget` characters, as one prompt section."""
-  out, texts, listed = Pack(), {}, []
+  out, texts, listed, same = Pack(), {}, [], []
   task = _squash(instruction)
   for folder, dirs, files in os.walk(root):
     dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not paths.deny(d))
@@ -83,7 +83,9 @@ def pack(root: str, workdir: str, instruction: str, budget: int) -> Pack:
         text = _read(local)
       except Exception:  # pylint: disable=broad-except
         continue  # the tree listing still names it, and read_file reports the reason
-      if text and not (len(text) > 200 and _squash(text)[:2000] in task):  # a copy of the instruction
+      if len(text) > 200 and _squash(text)[:2000] in task:
+        same.append(rel)
+      elif text:
         texts[rel] = text
 
   def cited(rel: str) -> int:
@@ -101,6 +103,8 @@ def pack(root: str, workdir: str, instruction: str, budget: int) -> Pack:
     out.included.append(os.path.join(workdir, rel))
   out.left_out = [os.path.join(workdir, rel) for rel, _ in listed]
   if parts:
+    out.included += [os.path.join(workdir, rel) for rel in same]
+    parts += [f"### {os.path.join(workdir, rel)}\n(the task instruction above, word for word)" for rel in same]
     tail = ""
     if listed:
       tail = "\n\n### Not included (use read_file or doc_find when you need one)\n" + "\n".join(

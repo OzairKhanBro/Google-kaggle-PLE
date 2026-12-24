@@ -445,6 +445,55 @@ async def test_one_long_reply_cannot_leave_a_phase_without_a_result(tmp_path):
   assert llm.seen[1][1:] == ("low", 6000)
 
 
+async def test_a_pause_waits_for_the_running_reply_and_its_tool_call(tmp_path):
+  """Colab run 2026-12-24 09:21: the skeleton window ended while the model was 5 minutes into writing a file."""
+  class Writer:
+    n = 0
+
+    async def chat(self, messages, tools, *, deadline, **kw):
+      self.n += 1
+      await asyncio.sleep(min(0.4, max(0, deadline - time.monotonic())))
+      return call(("write_file", {"k": self.n}))
+
+  llm, tools = Writer(), Slow()
+  a = agent_for(tmp_path, llm, tools)
+  now = time.monotonic()
+  await a.run("s", "u", role="rw", effort="medium", deadline=now + 60, pause_at=now + 0.2)
+  assert a.paused and llm.n == 1 and tools.log == [("start", 1), ("end", 1)]
+
+
+async def test_a_cut_off_reply_is_not_lost(tmp_path):
+  """Colab run 2026-12-24 09:21: the planner thought for 5 minutes, was cut off, and started from nothing."""
+  from stamp.llm import CutOff
+
+  class Slow:
+    async def chat(self, messages, tools, *, tool_choice, deadline, **kw):
+      self.messages = [str(m["content"]) for m in messages]
+      await asyncio.sleep(max(0, deadline - time.monotonic()))
+      raise CutOff("drift governs at 48 psf. " * 20, "R1 | hard | 48 psf" if tool_choice == "none" else "")
+
+  llm = Slow()
+  a = agent_for(tmp_path, llm, Slow2())
+  out = await a.run("s", "u", role="ro", effort="high", deadline=time.monotonic() + 9, wrap_up="write the plan, {secs} s")
+  assert any("cut off by the clock" in m and "drift governs at 48 psf" in m for m in llm.messages)
+  assert out == "R1 | hard | 48 psf", "an unfinished wrap-up is returned"
+
+
+async def test_a_lost_file_makes_the_next_one_shorter(tmp_path, monkeypatch):
+  from stamp import agent as agent_mod
+  from stamp.llm import CutOff
+
+  monkeypatch.setattr(agent_mod, "LOST_SEC", 0)
+
+  class Long:
+    async def chat(self, messages, tools, *, deadline, **kw):
+      raise CutOff()
+
+  a = agent_for(tmp_path, Long(), Slow2())
+  await a._chat([], "medium", "auto", "build", time.monotonic() + 60)
+  assert "Write it in parts" in a.history.messages[-1]["content"]
+
+
 class Slow2:
   def schemas(self, role):
     return []

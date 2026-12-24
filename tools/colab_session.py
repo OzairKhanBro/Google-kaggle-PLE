@@ -37,6 +37,9 @@ MODEL, CONTEXT = "gemma4:12b-it-qat", 131072  # fits a T4 whole (64k -> 128k cos
 LOGS = ROOT / "runs" / "local" / "colab"
 KEY = pathlib.Path.home() / ".config" / "colab-cli" / "stamp_ed25519"  # used for nothing else
 PIDS = LOGS / "pids.json"
+CLI_LOG = pathlib.Path.home() / ".config" / "colab-cli" / "colab.log"
+T4_PER_HOUR = 1.32  # compute units; the free quota counts thousandths of a unit (checked against a 75 min session)
+RUN_MINUTES = 90  # `up`, one hour, the 10 min extension, grading and the logs
 
 BOOT = """
 import os, sys
@@ -61,6 +64,23 @@ def alive() -> bool | None:
   """Whether our session exists; None when Colab cannot be asked."""
   r = colab("sessions", capture_output=True)
   return None if r.returncode else f"[{NAME}]" in r.stdout
+
+
+def free_minutes() -> tuple[float, str] | None:
+  """T4 minutes left in the free quota and the time of the next refill; None when Colab does not say.
+
+  `colab usage` does not print it, but the reply it logs has it.
+  """
+  colab("usage", capture_output=True)
+  try:
+    with open(CLI_LOG, "rb") as fh:
+      fh.seek(max(0, CLI_LOG.stat().st_size - 200_000))
+      found = re.findall(r'"remainingTokens":"(\d+)","nextRefillTimestampSec":(\d+)', fh.read().decode("utf-8", "replace"))
+  except OSError:
+    return None
+  if not found:
+    return None
+  return int(found[-1][0]) / 1000 / T4_PER_HOUR * 60, time.strftime("%Y-%m-%d %H:%M", time.localtime(int(found[-1][1])))
 
 
 def key() -> pathlib.Path:
@@ -138,12 +158,35 @@ def save_logs(folder: pathlib.Path) -> None:
   print(f"server logs: {folder}", flush=True)
 
 
-def evaluate(argv: list[str]) -> int:
-  """`colab_client.py run`, then the logs, then the release, which happens however the first two end."""
+def end_group(proc: subprocess.Popen) -> None:
+  """Interrupts the evaluation and everything it started; the evaluator removes its containers on an interrupt."""
+  for sig, wait in ((signal.SIGINT, 90), (signal.SIGTERM, 20), (signal.SIGKILL, 10)):
+    try:
+      os.killpg(proc.pid, sig)
+      proc.wait(wait)
+      return
+    except ProcessLookupError:
+      return
+    except subprocess.TimeoutExpired:
+      continue
+
+
+def evaluate(argv: list[str], stop_after: float | None = None) -> int:
+  """`colab_client.py run`, then the logs, then the release, which happens however the first two end.
+
+  `stop_after` minutes ends the run early, for a look at the first phases on a short quota (no score).
+  """
   code = 1
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that a killed run also reaches the release
   try:
-    code = subprocess.run([sys.executable, str(ROOT / "tools" / "colab_client.py"), "run", *argv], cwd=ROOT).returncode
+    proc = subprocess.Popen([sys.executable, str(ROOT / "tools" / "colab_client.py"), "run", *argv], cwd=ROOT, start_new_session=True)
+    try:
+      code = proc.wait(stop_after * 60 if stop_after else None)
+    except subprocess.TimeoutExpired:
+      print(f"stopped after {stop_after:g} minutes as asked", flush=True)
+    finally:
+      if proc.poll() is None:
+        end_group(proc)
     print(f"eval rc {code}", flush=True)
     save_logs(LOGS / time.strftime("server-%Y%m%d-%H%M%S"))
   finally:
@@ -186,9 +229,15 @@ def build(tasks: list[str], config: str, commit: str) -> int:
   return code
 
 
-def up(gpu: str) -> int:
+def up(gpu: str, minutes: float = RUN_MINUTES) -> int:
   if alive():
     raise SystemExit(f"A session named {NAME!r} is already running. Use it, or run `down` first.")
+  quota = free_minutes()
+  if quota:
+    print(f"free quota: about {quota[0]:.0f} minutes of T4, next refill {quota[1]}", flush=True)
+    if quota[0] < minutes:
+      raise SystemExit(f"Not enough for {minutes:.0f} minutes, so Colab would cut the run off. Wait for the refill, or pass "
+                       "--minutes for a shorter session.")
   stop_helpers()
   LOGS.mkdir(parents=True, exist_ok=True)
   session_key = secrets.token_hex(24)
@@ -244,19 +293,21 @@ def main(argv: list[str] | None = None) -> int:
   p.add_argument("--commit", default="HEAD", help="harness commit to evaluate")
   p = sub.add_parser("up")
   p.add_argument("--gpu", default="T4")
+  p.add_argument("--minutes", type=float, default=RUN_MINUTES, help="refuse when the free quota is shorter than this")
   sub.add_parser("forward")
   sub.add_parser("down")
-  sub.add_parser("eval", help="options as for `colab_client.py run`")
+  p = sub.add_parser("eval", help="further options as for `colab_client.py run`")
+  p.add_argument("--stop-after", type=float, metavar="MIN", help="end the run early (no score)")
   a, extra = ap.parse_known_args(argv)
   if extra and a.what != "eval":
     ap.error(f"unknown arguments: {' '.join(extra)}")
   if not shutil.which("colab"):
     raise SystemExit("The Colab CLI is missing: uv tool install google-colab-cli")
   if a.what == "eval":
-    return evaluate(extra)
+    return evaluate(extra, a.stop_after)
   if a.what == "build":
     return build([t.strip() for t in a.tasks.split(",") if t.strip()], a.config, a.commit)
-  return {"up": lambda: up(a.gpu), "forward": forward, "down": down}[a.what]()
+  return {"up": lambda: up(a.gpu, a.minutes), "forward": forward, "down": down}[a.what]()
 
 
 if __name__ == "__main__":

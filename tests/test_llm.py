@@ -232,6 +232,28 @@ async def test_outage_is_waited_out_until_the_deadline(monkeypatch):
                    deadline=time.monotonic() + 30)
 
 
+async def test_a_cut_off_keeps_what_was_streamed():
+  import asyncio
+  import time
+  from types import SimpleNamespace as NS
+
+  from stamp import llm as llm_mod
+
+  async def stream():
+    yield NS(usage=None, choices=[NS(finish_reason=None, delta=NS(content=None, reasoning_content="governs: snow", tool_calls=None))])
+    yield NS(usage=None, choices=[NS(finish_reason=None, delta=NS(content="48 psf", reasoning_content=None, tool_calls=None))])
+    await asyncio.sleep(30)
+
+  async def create(**kw):
+    return stream()
+
+  llm, _, _ = make(outcomes=[])
+  llm.client = NS(chat=NS(completions=NS(create=create)))
+  with pytest.raises(llm_mod.CutOff) as e:
+    await llm.chat([{"role": "user", "content": "x"}], [], effort="low", max_output_tokens=10, deadline=time.monotonic() + 0.3)
+  assert e.value.partial == "governs: snow\n48 psf" and e.value.text == "48 psf"
+
+
 async def test_400_not_retried():
   llm, _, client = make(outcomes=[api_error(400, "Invalid value for 'foo'.")])
   with pytest.raises(openai.BadRequestError):
@@ -250,6 +272,16 @@ async def test_400_max_completion_tokens_switches_to_max_tokens():
   assert "max_completion_tokens" in client.calls[0]
   assert "max_completion_tokens" not in client.calls[1]
   assert client.calls[1]["max_tokens"] == 4000
+
+
+async def test_effort_none_falls_back_to_low_where_it_is_refused():
+  """Gemma's thinking is only on or off: at "low" a 100 s wrap-up was all thinking and no answer."""
+  assert Config(model_name="gemma4:12b").effort_wrap_up == "none" and Config(model_name="gemini-4").effort_wrap_up == "low"
+  llm, _, client = make(
+      outcomes=[api_error(400, "Unsupported value: reasoning_effort 'none'."), chunks(text="ok"), chunks(text="ok")])
+  await chat(llm, effort="none")
+  await chat(llm, effort="high")
+  assert [c["reasoning_effort"] for c in client.calls] == ["none", "low", "high"]
 
 
 async def test_400_reasoning_effort_dropped():

@@ -117,7 +117,11 @@ class StreamBadRequest(openai.OpenAIError):
 
 
 class CutOff(asyncio.TimeoutError):
-  """The stream was still running at the caller's deadline."""
+  """The stream was still running at the caller's deadline; `partial` is the thinking and text it had produced."""
+
+  def __init__(self, partial: str = "", text: str = ""):
+    super().__init__()
+    self.partial, self.text = partial, text  # `text` is the visible part alone
 
 
 def parse_arguments(raw: str) -> dict[str, Any] | str:
@@ -247,6 +251,7 @@ class LLM:
     self.total = Usage()
     self.calls: list[dict[str, Any]] = []  # one record per chat(), for tests and logs
     self.token_limit = "max_completion_tokens"  # `max_tokens` once refused
+    self.none_refused = False  # True once an endpoint refuses reasoning_effort "none"; "low" is sent instead
     self.send_effort = True  # False once an endpoint refuses reasoning_effort
     self.output_ceiling: int | None = None  # learned from a 400 naming a maximum
     self.context_window: int | None = None  # learned from a context-full 400
@@ -383,7 +388,10 @@ class LLM:
         re.search(r"reasoning[._]effort", error)
         or ("thinking" in error.lower() and UNSUPPORTED.search(error))
     ):
-      self.send_effort = False
+      if getattr(self, "_last_effort", "") == "none":
+        self.none_refused = True
+      else:
+        self.send_effort = False
       return True
     return self._shrink_output(error)
 
@@ -434,7 +442,8 @@ class LLM:
       kwargs["tools"] = tools
       kwargs["tool_choice"] = "none" if tool_choice == "none" else "auto"
     if self.send_effort and effort:
-      kwargs["reasoning_effort"] = effort
+      kwargs["reasoning_effort"] = "low" if effort == "none" and self.none_refused else effort
+    self._last_effort = kwargs.get("reasoning_effort", "")
     acc = _Accumulator()
 
     async def read():
@@ -446,7 +455,8 @@ class LLM:
       timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
       await asyncio.wait_for(read(), timeout)
     except asyncio.TimeoutError:
-      raise CutOff() from None
+      text = visible(acc.text).strip()
+      raise CutOff("\n".join(t for t in (acc.reasoning.strip(), text) if t), text) from None
     except openai.APIStatusError:
       raise
     except openai.APIError as exc:

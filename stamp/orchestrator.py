@@ -211,12 +211,23 @@ class _Toolbox(Toolbox):
         self.graph_state.reads_left = None
       elif name in READ_TOOLS:
         if self.graph_state.reads_left <= 0:
-          return ToolResult(prompts.READS_OFF)
+          return self._trace(name, args, ToolResult(prompts.READS_OFF))
         self.graph_state.reads_left -= 1
-    result = await super().call(name, args, deadline)
+    result = self._trace(name, args, await super().call(name, args, deadline))
     if not result.text.startswith("error:") and _touches_deliverable(
         name, args, self.graph_state.run.deliverables, self.graph_state.kind):
       self.graph_state.writes_since_recompute += 1
+    return result
+
+
+  def _trace(self, name: str, args: Any, result: Any) -> Any:
+    """Appends the call to `<out_dir>/trace.log`, so a run can be followed while it is going on."""
+    try:
+      os.makedirs(self.out_dir, exist_ok=True)
+      with open(os.path.join(self.out_dir, "trace.log"), "a", encoding="utf-8", errors="replace") as fh:
+        fh.write(f"--- {time.strftime('%H:%M:%S')} {name} {str(args)[:6000]}\n{result.text[:1500]}\n")
+    except OSError:
+      pass
     return result
 
 
@@ -528,15 +539,40 @@ class Orchestrator:
     await self._log("skeleton gate: no deliverable yet; directive injected")
     return prompts.render(prompts.SKELETON_DIRECTIVE, deliverables=prompts.bullet(self.state.deliverables))
 
-  def _build_deadline(self) -> float:
+  def _long_deadline(self) -> float:
+    """The latest end of a builder turn while the package is unfinished: all the time but one verification."""
     if self.graced:
       return self.budget.final_deadline
-    return max(self.budget.phase_deadline(self.st.shares["build_until"]), self.budget.deadline_in(MIN_FIX_SEC))
+    verify_len = max(MIN_VERIFY_SEC, self.budget.phase_len(self.st.shares["verify"]))
+    return max(self.budget.final_deadline - verify_len, self.budget.deadline_in(MIN_FIX_SEC))
+
+  async def _build_turn(self, user: str | None, resume: bool = False) -> None:
+    """One builder turn. `share_build_until` ends it only when the package is finished by then.
+
+    On a slow model the fixed end cut a file that had been 7 minutes in the writing, with nothing delivered.
+    """
+    soft = self.budget.phase_deadline(self.st.shares["build_until"])
+    if not self.graced and self.clock() < soft:
+      await self._builder_turn("build", user, self._long_deadline(), resume=resume, pause_at=soft)
+      if not self.builder.paused:
+        return
+      if self.clock() < soft:  # the repeated-error breaker ended the turn, not the clock
+        self.builder.paused, self.st.builder_done = False, True
+        await self._checked()
+        return
+      report = await self._checked()
+      if report is None or not unfinished(report):
+        await self._builder_turn("build", prompts.BUILD_TIME_UP, self.budget.deadline_in(MIN_FIX_SEC))
+        return
+      await self._log("build time is over with unfinished deliverables; the builder goes on")
+      user, resume = None, True
+    late = self.graced or resume or bool(unfinished(self.st.acceptance))
+    await self._builder_turn("build", user, self._long_deadline() if late else self.budget.deadline_in(MIN_FIX_SEC), resume=resume)
 
   async def _skeleton(self) -> None:
     """Start the builder and yield once a deliverable is written or the skeleton window ends."""
     cutoff = self.budget.phase_deadline(self.st.shares["skeleton_by"])
-    await self._builder_turn("build", self._builder_prompt(), self._build_deadline(),
+    await self._builder_turn("build", self._builder_prompt(), self._long_deadline(),
                              pause_at=cutoff,
                              pause_when=lambda: self.st.writes_since_recompute > 0 or self.clock() >= cutoff)
 
@@ -549,7 +585,7 @@ class Orchestrator:
     elif self.builder is None:
       user = self._builder_prompt()
     elif self.builder.paused:
-      await self._builder_turn("build", None, self._build_deadline(), resume=True)
+      await self._build_turn(None, resume=True)
       return
     elif g_done_rejected(self.st):
       self.state.done_rejections += 1
@@ -560,7 +596,7 @@ class Orchestrator:
       user, self.pending = self.pending, None
     else:
       return  # nothing to say: the builder is done (edges decide what follows)
-    await self._builder_turn("build", user, self._build_deadline())
+    await self._build_turn(user)
 
   async def _fix(self) -> None:
     state, cfg = self.state, self.cfg
@@ -584,19 +620,28 @@ class Orchestrator:
     if not resume:
       self.state.phases.append(phase)
       self.st.writes_since_recompute = 0
-    text = await self.builder.run(
-        self._system(), user, role="rw", effort=self.cfg.effort_build, deadline=deadline, phase="build", **pause)
+    self.toolbox.publish = list(self.state.deliverables)
+    try:
+      text = await self.builder.run(
+          self._system(), user, role="rw", effort=self.cfg.effort_build, deadline=deadline, phase="build", **pause)
+    finally:
+      self.toolbox.publish = None  # planner and verifier must not change the task
     if text:
       self.state.build_text = _merge_summary(self.state.build_text, text)
     self.st.builder_done = not self.builder.paused
     self._refresh(phase)
     if not self.builder.paused and not self.st.time_cut() and ({"ledger", "verify"} & self.enabled):
-      repair = _import("stamp.verify", "repair_zips")
-      if repair is not None and self.st.kind != "world":
-        for line in await repair(self.session, self.state.deliverables):
-          await self._log(line)
-      self.st.acceptance = self.state.acceptance = await self._acceptance()
+      await self._checked()
       await self._restore_broken()
+
+  async def _checked(self) -> Any:
+    """Repairs the zips and refreshes the acceptance report."""
+    repair = _import("stamp.verify", "repair_zips")
+    if repair is not None and self.st.kind != "world":
+      for line in await repair(self.session, self.state.deliverables):
+        await self._log(line)
+    self.st.acceptance = self.state.acceptance = await self._acceptance()
+    return self.st.acceptance
 
   async def _keep_deliverables(self) -> None:
     """Copies the file deliverables aside in the task container before a Fix round."""

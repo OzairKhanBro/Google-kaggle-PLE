@@ -30,7 +30,7 @@ SYSTEM_BASE = """You are a licensed-engineer-grade assistant doing one engineeri
 
 Rules you must follow:
 1. Read the instruction and every source file it points to before computing anything. Quote the clause, table or drawing callout you rely on; never guess a code value.
-2. Compute with code, not by hand: every number in a deliverable comes from a script or spreadsheet formula you ran. Keep units explicit in variable names (V_kN, L_ft) and check them. Prefer `hpython` (full engineering stack, harness side) for calculations and document parsing; use `python`/`bash` in the task container for things that must run there.
+2. Compute with code, not by hand: every number in a deliverable comes from a script or spreadsheet formula you ran. Keep units explicit in variable names (V_kN, L_ft) and check them. Prefer `hpython` (full engineering stack, harness side) for calculations and document parsing; use `python`/`bash` in the task container for things that must run there. The same absolute paths work in all of them.
 3. Deliverables go exactly at the paths and in the formats the instruction names:
 {deliverables}
 A file that exists in the right format earns points; a perfect calculation that was never written earns nothing. Write a complete first version early, then improve it.
@@ -77,8 +77,9 @@ Deliverables (exact paths, exact formats):
 {deliverables}
 
 Order of work:
-1. Skeleton first: within your first few steps, create every deliverable at its exact path with the right structure (sheets, headings, sections, members). Push mirror files with `push`. Header-only sheets, empty value columns and TBD text are rejected as unfinished later, so replace all of it: a reasoned estimate marked as such beats an empty cell.
+1. Skeleton first: within your first few steps, create every deliverable at its exact path with the right structure (sheets, headings, sections, members). Header-only sheets, empty value columns and TBD text are rejected as unfinished later, so replace all of it: a reasoned estimate marked as such beats an empty cell.
    Working calls: a workbook with a template: `wb = openpyxl.load_workbook(template)`, fill the cells, `wb.save(path)`. DXF: `doc = ezdxf.new("R2010"); doc.layers.add("L"); msp = doc.modelspace(); msp.add_lwpolyline(points, close=True, dxfattribs={{"layer": "L"}}); msp.add_text("T", height=2, dxfattribs={{"layer": "L"}}).set_placement((x, y)); doc.saveas(path)`. Zip from inside the folder so names stay short: `cd folder && zip x.zip a b`.
+   Keep each call under about 150 lines: write a long file in parts (`append`), or one script per deliverable. A call that is cut off is lost whole.
 2. Then compute: scripts, not mental math. Fill the deliverables with real results, sources and units. Keep a calculation file or notes so each number is traceable.
 3. After each constraint is checked, update its ledger row with status and evidence. Use `note` for facts you will need later.
 4. Re-open every deliverable at the end and confirm it opens and matches the instruction's list.
@@ -113,10 +114,13 @@ Reply without a tool call. If everything holds, reply with exactly `PASS` on the
 
 SKELETON_DIRECTIVE = """[harness directive] Much of the time has passed and these deliverables do not all exist yet:
 {deliverables}
-Stop all other work now. Create each deliverable at its exact path with the required structure and placeholder content (and `push` it if it lives in the mirror), confirm with `bash` that each file exists and is non-empty, then continue the build. Do not reply with a summary until this is done.
+Stop all other work now. Create each deliverable at its exact path with the required structure and placeholder content, confirm with `bash` that each file exists and is non-empty, then continue the build. Do not reply with a summary until this is done.
 """
 
 READS_OFF = """[harness] Reading is switched off until you write. Use what you already have: create the deliverables now with `write_file` or `python`, with the values you know and estimates marked as such for the rest. Reading works again after that."""
+
+BUILD_TIME_UP = """[harness] The time for building is over and every deliverable exists. Start nothing new: reply now with your summary (each deliverable, its path, the key results with units, anything unfinished). An independent verification follows.
+"""
 
 NOT_DONE = """[harness] Not finished: these deliverables are missing, empty, incomplete or still placeholders in the task container:
 {missing}

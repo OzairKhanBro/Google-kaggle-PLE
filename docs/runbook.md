@@ -57,7 +57,7 @@ uv tool install google-colab-cli && colab sessions        # once: install and lo
 .venv/bin/python tools/colab_session.py down               # release by hand; `eval` does it itself
 ```
 
-The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. `build` freezes the current commit in `~/.cache/plebench/stamp-entry` and `run` evaluates that copy; after a harness change, commit and `build` again. The server releases the GPU after 12 idle minutes. Logs: `runs/local/colab/`; `eval` saves the full server logs there in `server-<time>/`. `colab_client.py logs` shows at most 500 lines.
+The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. `build` freezes the current commit in `~/.cache/plebench/stamp-entry` and `run` evaluates that copy; after a harness change, commit and `build` again. The free quota is about 4 hours of T4 a day and one run takes about 75 minutes; `up` prints what is left and refuses when a run would not fit (`--minutes N` for a shorter session). During a run the harness writes every tool call to `/tmp/stamp/out/*/trace.log` in the `plebench-serve-*` container. The server releases the GPU after 12 idle minutes. Logs: `runs/local/colab/`; `eval` saves the full server logs there in `server-<time>/`. `colab_client.py logs` shows at most 500 lines.
 
 ### From the notebook
 

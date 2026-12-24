@@ -312,7 +312,8 @@ async def test_clause_find_formats_hits(tmp_path):
 
 
 def test_ro_role_has_no_write_tools(tmp_path):
-  tb, _, _ = make(tmp_path)
+  tb, session, _ = make(tmp_path)
+  session.mcp_servers = [{"name": "apps", "url": "http://x"}]
   ro = {s["function"]["name"] for s in tb.schemas("ro")}
   rw = {s["function"]["name"] for s in tb.schemas("rw")}
   assert ro == set(RO_TOOLS) == {

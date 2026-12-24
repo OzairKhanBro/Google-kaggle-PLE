@@ -53,6 +53,7 @@ class Config:
   effort_plan: str = "high"
   effort_build: str = "medium"
   effort_verify: str = "high"
+  effort_wrap_up: str = ""  # the last answer of a phase; "" = none for Gemma (its thinking is only on or off), else low
   max_output_tokens: int = 32000
   compact_at_tokens: int = 180000
   hard_compact_at: int = 400000
@@ -96,6 +97,8 @@ class Config:
   hooks: dict = dataclasses.field(default_factory=dict)  # tool hooks (ledger/note), not from env
 
   def __post_init__(self) -> None:
+    if not self.effort_wrap_up:
+      self.effort_wrap_up = "none" if self.model_name.lower().rsplit("/", 1)[-1].startswith("gemma") else "low"
     if self.vision.strip().lower() in ("off", "0", "false", "no") or vision_capability(self.model_name) is False:
       self.vision_ok = False
 
@@ -135,7 +138,8 @@ class Config:
     if window is not None:
       # Small windows: a summary costs minutes on a slow server and the files are read again after it, so use
       # most of the window, keep single results small, and let the free trimming step act well before a summary.
-      output = values.setdefault("max_output_tokens", min(cls.max_output_tokens, window // 8))
+      # One reply of 16k tokens is 17 minutes at 16 tokens/s, and a reply cut at the limit is lost.
+      output = values.setdefault("max_output_tokens", min(cls.max_output_tokens, window // 8 if window > 131072 else min(6144, window // 8)))
       values.setdefault("hard_compact_at", min(cls.hard_compact_at, max(1024, int(window * 0.85) - output)))
       values.setdefault("compact_at_tokens", min(cls.compact_at_tokens, int(window * 0.55)))
       values.setdefault("result_chars", min(cls.result_chars, window // 8))

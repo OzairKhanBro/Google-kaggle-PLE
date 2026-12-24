@@ -121,6 +121,7 @@ class Toolbox:
     self._fresh: dict[str, tuple[int, str]] = {}  # path -> (epoch, mirror state) from `_mirror_state`
     self._catalog: list[dict[str, Any]] | None = None
     self._clients: dict[str, Any] = {}
+    self.publish: list[str] | None = None  # set while the builder runs: files hpython writes are copied to the task
     self.in_prompt: set[str] = set()  # files whose complete text is in every role's first message (`stamp.sources`)
     self.docgraph: Any = None  # `stamp.docgraph.DocGraph`; loaded lazily from <out_dir>/docgraph.json
     self._handlers: dict[str, Callable[..., Any]] = {
@@ -139,6 +140,8 @@ class Toolbox:
     roles = {role} if isinstance(role, str) else set(role)
     rw = "rw" in roles
     names = list(READER_TOOLS) if "reader" in roles else list(RO_TOOLS) + (list(RW_ONLY) if rw else [])
+    if not getattr(self.session, "mcp_servers", None):
+      names = [n for n in names if not n.startswith("mcp_")]
     if getattr(self.cfg, "readers", False) and "reader" not in roles:
       names.append("read_docs")
     order = ["bash", "python", "hpython", "read_file", "write_file", "edit_file", "view_image",
@@ -150,7 +153,7 @@ class Toolbox:
   def _schemas(self, readonly: bool) -> dict[str, dict[str, Any]]:
     hp_note = (
         " This role is read-only: do not write files from hpython; compute and report."
-        if readonly else " Write outputs under the workspace mirror and `push` them."
+        if readonly else " Files you write under the task's paths are copied to the task container for you."
     )
     return {
         "bash": _s("bash", "Run a shell command in the task container (cwd = workdir). Long output is "
@@ -159,7 +162,8 @@ class Toolbox:
                      "on PYTHONPATH when available).", {"code": _STR, "timeout_sec": _TIMEOUT}, ["code"]),
         "hpython": _s("hpython", "Run Python harness-side with the full engineering stack (numpy, scipy, "
                       "pandas, pymupdf, ezdxf, ifcopenshell, PyNite, fluids, CoolProp, toolkit.engcalc) in the "
-                      "workspace mirror. Preferred for calculations and PDF/DXF/IFC work." + hp_note,
+                      "mirror of the task folder; the task's absolute paths work here too. Preferred for calculations and "
+                      "PDF/DXF/IFC work." + hp_note,
                       {"code": _STR, "timeout_sec": _TIMEOUT}, ["code"]),
         "read_file": _s("read_file", "Read a text file with line numbers (optional 1-based line range). "
                         "PDF/XLSX/DOCX/DXF/IFC files are summarised structurally.",
@@ -361,17 +365,27 @@ class Toolbox:
   async def bash(self, command: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
     wrapped = f"cd {sq(self.session.workdir)} || exit 1; {self._bin_env()}{command}"
     result = await self.session.exec(wrapped, timeout_sec=self._timeout(timeout_sec, _deadline))
-    return ToolResult(self._truncate(self._exec_text(result)))
+    return ToolResult(self._truncate(self._exec_text(result)) + self._no_module(result))
+
+  def _no_module(self, result: dict[str, Any]) -> str:
+    """Where to run a script that lacks a package here; without it a model tries pip, which has no network."""
+    m = re.search(r"No module named '([\w.]+)'", str(result.get("output") or "")) if result.get("exit_code") else None
+    if not m:
+      return ""
+    return (f"\n[harness] The task container has no {m.group(1)} and pip has no network. Run this code with `hpython` instead: it "
+            "has the full engineering stack" + (", and the task's paths work there." if self._synced() else "."))
 
   async def python(self, code: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
     site = str(getattr(self.cfg, "site_dir", "") or "")
     env = f"PYTHONPATH={site}${{PYTHONPATH:+:$PYTHONPATH}} " if site else ""
     cmd = f"cd {sq(self.session.workdir)} || exit 1; {self._bin_env()}{env}python3 -c {sq(code)}"
     result = await self.session.exec(cmd, timeout_sec=self._timeout(timeout_sec, _deadline))
-    return ToolResult(self._truncate(self._exec_text(result)))
+    return ToolResult(self._truncate(self._exec_text(result)) + self._no_module(result))
 
   async def hpython(self, code: str, timeout_sec: int | None = None, *, _deadline: float) -> ToolResult:
     os.makedirs(self.ws_root, exist_ok=True)
+    code, mapped = await self._map_paths(str(code))
+    before = self._mirror_files() if self.publish is not None else {}
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if key in os.environ}
     env.update(PYTHONPATH=str(HARNESS_ROOT), MPLBACKEND="Agg")
     proc = await asyncio.create_subprocess_exec(
@@ -409,7 +423,62 @@ class Toolbox:
     })
     if timed_out:
       text += f" (after {timeout}s)"
+    if mapped:
+      text = text.replace(self.ws.root, self.ws.workdir)
+    if self.publish is not None:
+      text += await self._publish(before, mapped)
     return ToolResult(self._truncate(text))
+
+  def _synced(self) -> bool:
+    """True when the mirror stands for a whole task folder that has a path of its own."""
+    return bool(getattr(self.ws, "mirrored", False)) and str(getattr(self.ws, "workdir", "/")) != "/"
+
+  async def _map_paths(self, code: str) -> tuple[str, bool]:
+    """`code` with the task's absolute paths pointing into the mirror, where hpython runs, and whether any did.
+
+    The task folder does not exist on the harness side, so a script with the paths of the instruction failed there.
+    Named files that the task container has in another version are pulled first.
+    """
+    if not self._synced():
+      return code, False
+    path = re.compile(rf"(?<![\w./\-]){re.escape(self.ws.workdir)}(?![\w.\-])((?:/[\w.\-+@()]+)*)")
+    names = {m.group(0) for m in path.finditer(code)}
+    for full in sorted(n for n in names if Path(n).suffix)[:20]:
+      local = self.ws.local(full)
+      if local and (not os.path.exists(local) or await self._mirror_state(full, local) == "differs"):
+        await self.ws.pull(full)  # an error means it exists on neither side: the script is about to write it
+    return path.sub(lambda m: self.ws.root + m.group(1), code), bool(names)
+
+  def _mirror_files(self) -> dict[str, tuple[int, int]]:
+    if not self._synced():
+      return {}
+    out: dict[str, tuple[int, int]] = {}
+    for folder, dirs, files in os.walk(self.ws.root):
+      dirs[:] = [d for d in dirs if d not in ("__pycache__", "_stamp_verify")]
+      for name in files:
+        try:
+          st = os.stat(os.path.join(folder, name))
+        except OSError:
+          continue
+        out[os.path.relpath(os.path.join(folder, name), self.ws.root)] = (st.st_mtime_ns, st.st_size)
+    return out
+
+  async def _publish(self, before: dict[str, tuple[int, int]], mapped: bool) -> str:
+    """Copies what the script wrote to the task container; returns the line that says so.
+
+    Everything when the script used the task's paths, else only files in a deliverable's folder.
+    """
+    if not self._synced():
+      return ""
+    after = self._mirror_files()
+    changed = [os.path.join(self.ws.workdir, rel) for rel in sorted(after) if before.get(rel) != after[rel]]
+    folders = [os.path.dirname(os.path.normpath(os.path.join(self.ws.workdir, d))) + "/" for d in self.publish or []]
+    lines = []
+    for full in [p for p in changed if mapped or any(p.startswith(f) for f in folders)][:40]:
+      note = await self.ws.push(full)
+      lines.append(full if note.startswith("pushed") else note)
+    self._epoch += bool(lines)
+    return "\n[copied to the task container: " + "; ".join(lines) + "]" if lines else ""
 
   # --- file tools -----------------------------------------------------------------
 
@@ -419,7 +488,7 @@ class Toolbox:
     if full in self.in_prompt and not (start_line or end_line) and not getattr(self.cfg, "readers", False):
       local = self.ws.local(full) if self.ws is not None else None
       if local and os.path.exists(local) and await self._mirror_state(full, local) == "same":
-        return ToolResult(f"{full} is already complete in your first message, under \"Source documents\". Use that text.")
+        return ToolResult(f"{full} is already complete in your first message (the instruction or \"Source documents\"). Use that text.")
     if tools_docs.is_structured(full):
       text = await self._structured(full)
     else:

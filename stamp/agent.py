@@ -42,6 +42,12 @@ TEXT_CALL_RE = re.compile(r"^\s*\[?(?:call|tool_call|tool call)\s*:\s*\w+\s*[{(]
 FAILED_RE = re.compile(r"\[exit code -?\d+\]|\[timed out\]")
 CUT_MESSAGE = ("[harness] Your last reply was {what}, so nothing was done with it. Continue from where you were: make the next "
                "tool call, in smaller steps if a file or script was too long, or give your final answer as text.")
+PARTIAL_CHARS = 9000
+LOST_SEC = 60  # a reply that ran this long and left nothing is worth telling the model about
+LOST_MESSAGE = ("[harness] Your last reply was cut off after {secs} s and nothing of it was saved: the file or script in it was too "
+                "long to write in one call. Write it in parts of at most 100 lines each, the most important part first.")
+PARTIAL_MESSAGE = ("[harness] Your last reply was cut off by the clock. This is what you had worked out in it; build on it and do not "
+                   "start over:\n{partial}")
 REPEAT_MESSAGE = ("\n[harness] This is read {n} of exactly this content. Older results are trimmed from the conversation, so reading "
                   "again does not keep them: save the values you need from it now with `note` (notes are kept), then move on "
                   "to the next step of the work.")
@@ -83,6 +89,7 @@ class Agent:
     history.set_system(system)
     self.paused = False
     self._err_key, self._err_count = None, 0  # each run (phase) starts a fresh error streak
+    self._cut_text = ""
     if user is not None and history.task is None:
       history.set_task(user)
     elif user is not None:
@@ -93,7 +100,6 @@ class Agent:
     wrapped = False
     nudges = 0
     wrap_window = min(WRAP_UP_SEC, max(1, (deadline - time.monotonic()) / 3))
-    turn_deadline = min(deadline, pause_at) if pause_at is not None else deadline
     while True:
       if pause_at is not None and (time.monotonic() >= pause_at or (pause_when and pause_when())):
         self.paused = True
@@ -106,13 +112,14 @@ class Agent:
         history.append({"role": "user", "content": wrap_up.format(secs=int(left))})
         wrapped = True
       await history.maybe_compact(self.llm)
-      cut_at = turn_deadline if wrap else min(turn_deadline, deadline - 0.7 * wrap_window)
-      reply = await self._chat(tools, "low" if wrap else effort, "none" if wrap else "auto", phase, cut_at)
-      if reply is None and not wrap and (pause_at is None or time.monotonic() < pause_at) and deadline - time.monotonic() > 1:
+      # a pause waits for the running reply: cutting it there would throw a half-written file away
+      cut_at = deadline if wrap else deadline - 0.7 * wrap_window
+      reply = await self._chat(tools, (getattr(self.cfg, "effort_wrap_up", "") or "low") if wrap else effort, "none" if wrap else "auto", phase, cut_at)
+      if reply is None and not wrap and deadline - time.monotonic() > 1:
         continue  # cut inside the wrap-up window: the next turn is the wrap-up
       if reply is None:
         self.paused = pause_at is not None
-        return last_text
+        return self._cut_text or last_text
       self.steps += 1
       history.observe(reply.usage.input_tokens)
       as_text = bool(TEXT_CALL_RE.match(reply.text or ""))
@@ -132,7 +139,7 @@ class Agent:
           history.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                           "content": "Phase completed without executing this call."})
         return reply.text or last_text
-      if await self._execute(reply, deadline, min(turn_deadline, deadline - wrap_window), role):
+      if await self._execute(reply, deadline, deadline - wrap_window, role):
         self.paused = pause_at is not None  # error breaker ends the run like a cut-off
         return last_text
 
@@ -140,6 +147,7 @@ class Agent:
     limit = int(self.cfg.max_output_tokens)
     kwargs = dict(effort=effort, max_output_tokens=min(limit, WRAP_UP_TOKENS) if tool_choice == "none" else limit,
                   tool_choice=tool_choice, phase=phase, deadline=deadline)
+    began = time.monotonic()
     for attempt in (1, 2):
       try:
         return await self.llm.chat(self.history.messages, tools, **kwargs)
@@ -148,8 +156,15 @@ class Agent:
           raise
         await self.session.log("context full; compacting history and retrying")
         await self.history.maybe_compact(self.llm, force=True)
-      except llm_mod.CutOff:
-        await self.session.log("model call cut off at the deadline")
+      except llm_mod.CutOff as exc:
+        partial = str(getattr(exc, "partial", "") or "")
+        await self.session.log(f"model call cut off at the deadline ({len(partial)} characters of thinking kept)")
+        if tool_choice == "none":  # the wrap-up itself: an unfinished last answer is better than none
+          self._cut_text = str(getattr(exc, "text", "") or "")
+        elif len(partial) >= 200:  # minutes of work on a slow model
+          self.history.append({"role": "user", "content": PARTIAL_MESSAGE.format(partial=partial[-PARTIAL_CHARS:])})
+        elif time.monotonic() - began >= LOST_SEC:
+          self.history.append({"role": "user", "content": LOST_MESSAGE.format(secs=int(time.monotonic() - began))})
         return None
     return None
 
