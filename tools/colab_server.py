@@ -30,7 +30,9 @@ import os
 import queue
 import re
 import secrets
+import select
 import shutil
+import socket
 import struct
 import subprocess
 import threading
@@ -41,7 +43,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HEARTBEAT_SEC = 15.0
-STALL_SEC = 900.0  # an active request without a byte from Ollama for this long: restart Ollama
+STALL_SEC = 900.0  # an active request without a byte from Ollama for this long, on an idle GPU: restart Ollama
 IMAGE_TOKENS = 1100
 MIN_OUTPUT = 1024
 FULL_GPU = 0.999
@@ -292,6 +294,7 @@ class Handler(BaseHTTPRequestHandler):
 
     threading.Thread(target=upstream, daemon=True).start()
     began, first, status, sent_head, tail, beats = time.time(), None, 0, False, b"", 0
+    last_sent = began
     kind = "text/event-stream" if stream else "application/json"
 
     def head(code: int, content_type: str) -> None:
@@ -305,8 +308,13 @@ class Handler(BaseHTTPRequestHandler):
     try:
       while True:
         try:
-          what, value = inbox.get(timeout=HEARTBEAT_SEC)
+          what, value = inbox.get(timeout=min(1.0, HEARTBEAT_SEC))
         except queue.Empty:
+          if self._client_left():  # an SSH forward reports it only this way; writes keep succeeding for a minute or more
+            raise ConnectionResetError("end of stream") from None
+          if time.time() - last_sent < HEARTBEAT_SEC:
+            continue
+          last_sent = time.time()
           if not sent_head:  # from here on the status is 200; a later failure goes in the body
             head(200, kind)
             sent_head = True
@@ -317,6 +325,7 @@ class Handler(BaseHTTPRequestHandler):
           beats += 1
           continue
         stats.touch(rid)
+        last_sent = time.time()
         if what == "head":
           status = value[0]
           if not sent_head:
@@ -355,6 +364,12 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
           pass
       conn.close()
+
+  def _client_left(self) -> bool:
+    try:
+      return bool(select.select([self.connection], [], [], 0)[0]) and self.connection.recv(1, socket.MSG_PEEK) == b""
+    except OSError:
+      return True
 
   def _chunk(self, data: bytes) -> None:
     self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
@@ -717,6 +732,7 @@ class Server:
         bad_ollama = 0 if self._ollama_ok() else bad_ollama + 1
         with self.stats.lock:
           stalled = any(time.time() - a["last_byte"] > STALL_SEC for a in self.stats.active.values())
+        stalled = stalled and self.gpu().get("util", 0) < 20  # a long tool call is generated silently
         if (self.ollama is not None and self.ollama.poll() is not None) or bad_ollama >= 3 or stalled:
           self._recover_ollama("stalled" if stalled else "not answering")
           bad_ollama = 0

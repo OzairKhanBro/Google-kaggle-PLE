@@ -11,8 +11,9 @@ deadline, stop_when=None)` returns the model's final text. Per step:
 - malformed arguments, unknown tools and tool exceptions become
   `error: ...` results, never crashes;
 - with less than `WRAP_UP_SEC` to the deadline the model is asked once
-  more with `tool_choice="none"` and a wrap-up message, and its text is
-  returned;
+  more with `tool_choice="none"`, low effort and a wrap-up message, and its
+  text is returned; a normal reply still running inside that window is cut,
+  so one long reply cannot leave a phase without a result;
 - an empty reply, or one cut at the output limit, is not a "done": the model
   is asked to continue, at most `MAX_NUDGES` times in a row;
 - `ContextFull` triggers `history.maybe_compact(force=True)` and one retry.
@@ -32,6 +33,7 @@ from stamp.llm import Reply
 from stamp.tools import ToolResult
 
 WRAP_UP_SEC = 150
+WRAP_UP_TOKENS = 6000
 MAX_BATCH_IMAGES = 4
 MAX_NUDGES = 3
 PARALLEL_TOOLS = frozenset({"read_file", "view_image", "doc_find", "doc_neighbors", "clause_find", "playbook",
@@ -82,7 +84,7 @@ class Agent:
     last_text = ""
     wrapped = False
     nudges = 0
-    wrap_window = min(WRAP_UP_SEC, max(1, (deadline - time.monotonic()) / 4))
+    wrap_window = min(WRAP_UP_SEC, max(1, (deadline - time.monotonic()) / 3))
     turn_deadline = min(deadline, pause_at) if pause_at is not None else deadline
     while True:
       if pause_at is not None and (time.monotonic() >= pause_at or (pause_when and pause_when())):
@@ -96,7 +98,10 @@ class Agent:
         history.append({"role": "user", "content": WRAP_UP_MESSAGE.format(secs=int(left))})
         wrapped = True
       await history.maybe_compact(self.llm)
-      reply = await self._chat(tools, effort, "none" if wrap else "auto", phase, turn_deadline)
+      cut_at = turn_deadline if wrap else min(turn_deadline, deadline - 0.7 * wrap_window)
+      reply = await self._chat(tools, "low" if wrap else effort, "none" if wrap else "auto", phase, cut_at)
+      if reply is None and not wrap and (pause_at is None or time.monotonic() < pause_at) and deadline - time.monotonic() > 1:
+        continue  # cut inside the wrap-up window: the next turn is the wrap-up
       if reply is None:
         self.paused = pause_at is not None
         return last_text
@@ -122,7 +127,8 @@ class Agent:
         return last_text
 
   async def _chat(self, tools, effort, tool_choice, phase, deadline) -> Reply | None:
-    kwargs = dict(effort=effort, max_output_tokens=int(self.cfg.max_output_tokens),
+    limit = int(self.cfg.max_output_tokens)
+    kwargs = dict(effort=effort, max_output_tokens=min(limit, WRAP_UP_TOKENS) if tool_choice == "none" else limit,
                   tool_choice=tool_choice, phase=phase, deadline=deadline)
     for attempt in (1, 2):
       try:

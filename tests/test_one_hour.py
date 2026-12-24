@@ -416,3 +416,29 @@ async def test_read_docs_fans_out_to_read_only_agents(tmp_path):
 def test_read_docs_is_off_by_default(tmp_path):
   tb = Toolbox(FakeSession(), Config(out_dir=str(tmp_path)))
   assert "read_docs" not in {s["function"]["name"] for s in tb.schemas("rw")}
+
+
+async def test_one_long_reply_cannot_leave_a_phase_without_a_result(tmp_path):
+  """Colab run 2026-12-24: the planner's last reply ran into the deadline and the plan was empty."""
+  from stamp.llm import CutOff
+
+  class Slow:
+    seen = []
+
+    async def chat(self, messages, tools, *, tool_choice, effort, deadline, max_output_tokens, **kw):
+      self.seen.append((tool_choice, effort, max_output_tokens))
+      if tool_choice != "none":
+        await asyncio.sleep(max(0, deadline - time.monotonic()))
+        raise CutOff()
+      return say("# Plan\n1. deck gauge")
+
+  llm = Slow()
+  a = agent_for(tmp_path, llm, Slow2())
+  out = await a.run("s", "u", role="ro", effort="high", deadline=time.monotonic() + 9)
+  assert out.startswith("# Plan") and [c[0] for c in llm.seen] == ["auto", "none"]
+  assert llm.seen[1][1:] == ("low", 6000)
+
+
+class Slow2:
+  def schemas(self, role):
+    return []

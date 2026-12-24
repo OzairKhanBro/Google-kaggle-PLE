@@ -52,6 +52,8 @@ class FakeOllama(BaseHTTPRequestHandler):
     what = body["messages"][-1]["content"] if body.get("messages") else ""
     if what in ("slow", "slowfail"):
       time.sleep(0.7)
+    if what == "verysilent":
+      time.sleep(5)
     if what in ("fail", "slowfail"):
       return self._json(500, {"error": {"message": "runner crashed", "type": "api_error"}})
     if what == "drop":
@@ -104,7 +106,7 @@ def post(srv, text, key=None, **body):
 
 
 def wait_rows(srv, n):
-  for _ in range(100):
+  for _ in range(150):
     if len(srv.stats.recent) >= n:
       return list(srv.stats.recent)
     time.sleep(0.02)
@@ -187,6 +189,19 @@ def test_client_that_leaves_frees_the_gpu(server):
     s.recv(500)
   assert server.fake.aborted.wait(5), "the upstream generation was stopped"
   assert wait_rows(server, 1)[0]["status"] == 499 and not server.stats.active
+
+
+def test_half_closed_client_is_noticed_while_ollama_is_silent(server, monkeypatch):
+  """An SSH forward passes on only the end of the client's stream; writes would go on succeeding."""
+  monkeypatch.setattr(colab_server, "HEARTBEAT_SEC", 30)
+  body = json.dumps({"model": server.model, "messages": [{"role": "user", "content": "verysilent"}]}).encode()
+  with socket.create_connection(("127.0.0.1", server.s.gateway_port)) as s:
+    s.sendall(f"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {server.key}\r\n"
+              f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+    time.sleep(0.2)
+    s.shutdown(socket.SHUT_WR)
+    began = time.time()
+    assert wait_rows(server, 1)[0]["status"] == 499 and time.time() - began < 2
 
 
 def test_logs_hide_secrets(server):
