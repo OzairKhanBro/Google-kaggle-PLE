@@ -53,6 +53,7 @@ uv tool install google-colab-cli && colab sessions        # once: install and lo
 .venv/bin/python tools/colab_session.py up                 # T4, model, tests, connection (releases the GPU on failure)
 .venv/bin/python tools/colab_client.py run --tasks roof-deck-design
 .venv/bin/python tools/colab_client.py status              # at any time
+.venv/bin/python tools/colab_watch.py runs/local/colab/eval.log   # events: phases, errors, stalls, end
 .venv/bin/python tools/colab_session.py down               # release the GPU
 ```
 
