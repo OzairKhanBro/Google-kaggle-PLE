@@ -67,7 +67,7 @@ def alive() -> bool | None:
 
 
 def free_minutes() -> tuple[float, str] | None:
-  """T4 minutes left in the free quota and the time of the next refill; None when Colab does not say.
+  """T4 minutes left in the free quota plus any paid units, and the time of the next refill; None when Colab does not say.
 
   `colab usage` does not print it, but the reply it logs has it.
   """
@@ -75,12 +75,14 @@ def free_minutes() -> tuple[float, str] | None:
   try:
     with open(CLI_LOG, "rb") as fh:
       fh.seek(max(0, CLI_LOG.stat().st_size - 200_000))
-      found = re.findall(r'"remainingTokens":"(\d+)","nextRefillTimestampSec":(\d+)', fh.read().decode("utf-8", "replace"))
+      text = fh.read().decode("utf-8", "replace")
   except OSError:
     return None
+  found = re.findall(r'"remainingTokens":"(\d+)","nextRefillTimestampSec":(\d+)', text)
   if not found:
     return None
-  return int(found[-1][0]) / 1000 / T4_PER_HOUR * 60, time.strftime("%Y-%m-%d %H:%M", time.localtime(int(found[-1][1])))
+  paid = float((re.findall(r'"currentBalance":([\d.]+)', text) or ["0"])[-1])
+  return (int(found[-1][0]) / 1000 + paid) / T4_PER_HOUR * 60, time.strftime("%Y-%m-%d %H:%M", time.localtime(int(found[-1][1])))
 
 
 def key() -> pathlib.Path:
@@ -234,7 +236,7 @@ def up(gpu: str, minutes: float = RUN_MINUTES) -> int:
     raise SystemExit(f"A session named {NAME!r} is already running. Use it, or run `down` first.")
   quota = free_minutes()
   if quota:
-    print(f"free quota: about {quota[0]:.0f} minutes of T4, next refill {quota[1]}", flush=True)
+    print(f"quota: about {quota[0]:.0f} minutes of T4, next free refill {quota[1]}", flush=True)
     if quota[0] < minutes:
       raise SystemExit(f"Not enough for {minutes:.0f} minutes, so Colab would cut the run off. Wait for the refill, or pass "
                        "--minutes for a shorter session.")

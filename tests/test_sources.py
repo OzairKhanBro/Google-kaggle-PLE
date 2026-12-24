@@ -285,5 +285,7 @@ def test_up_refuses_a_run_that_the_free_quota_would_cut_off(monkeypatch, tmp_pat
   with pytest.raises(SystemExit, match="Wait for the refill"):
     cs.up("T4")
   assert "new" not in calls
+  log.write_text('{"currentBalance":100,"x":{"remainingTokens":"610","nextRefillTimestampSec":1798156498}}')
+  assert cs.free_minutes()[0] > 4500, "bought units count"
   monkeypatch.setattr(cs, "CLI_LOG", tmp_path / "none")
   assert cs.free_minutes() is None
