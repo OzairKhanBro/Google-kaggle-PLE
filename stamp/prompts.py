@@ -77,7 +77,8 @@ Deliverables (exact paths, exact formats):
 {deliverables}
 
 Order of work:
-1. Skeleton first: within your first few steps, create every deliverable at its exact path with the right structure (sheets, headings, sections, members). Push mirror files with `push`. Header-only sheets and TBD text are rejected as unfinished later, so replace all of it.
+1. Skeleton first: within your first few steps, create every deliverable at its exact path with the right structure (sheets, headings, sections, members). Push mirror files with `push`. Header-only sheets, empty value columns and TBD text are rejected as unfinished later, so replace all of it: a reasoned estimate marked as such beats an empty cell.
+   Working calls: a workbook with a template: `wb = openpyxl.load_workbook(template)`, fill the cells, `wb.save(path)`. DXF: `doc = ezdxf.new("R2010"); doc.layers.add("L"); msp = doc.modelspace(); msp.add_lwpolyline(points, close=True, dxfattribs={{"layer": "L"}}); msp.add_text("T", height=2, dxfattribs={{"layer": "L"}}).set_placement((x, y)); doc.saveas(path)`. Zip from inside the folder so names stay short: `cd folder && zip x.zip a b`.
 2. Then compute: scripts, not mental math. Fill the deliverables with real results, sources and units. Keep a calculation file or notes so each number is traceable.
 3. After each constraint is checked, update its ledger row with status and evidence. Use `note` for facts you will need later.
 4. Re-open every deliverable at the end and confirm it opens and matches the instruction's list.
@@ -110,10 +111,12 @@ Check, in this order, quoting file + page/line/cell for each finding:
 Reply without a tool call. If everything holds, reply with exactly `PASS` on the first line followed by one line of evidence per hard constraint. Otherwise reply with `GAPS` on the first line, then a numbered list; each gap names the file (and line/cell/page), what is wrong, and what would fix it. Order by severity: hard-constraint violations first.
 """
 
-SKELETON_DIRECTIVE = """[harness directive] A third of the time has passed and these deliverables do not all exist yet:
+SKELETON_DIRECTIVE = """[harness directive] Much of the time has passed and these deliverables do not all exist yet:
 {deliverables}
 Stop all other work now. Create each deliverable at its exact path with the required structure and placeholder content (and `push` it if it lives in the mirror), confirm with `bash` that each file exists and is non-empty, then continue the build. Do not reply with a summary until this is done.
 """
+
+READS_OFF = """[harness] Reading is switched off until you write. Use what you already have: create the deliverables now with `write_file` or `python`, with the values you know and estimates marked as such for the rest. Reading works again after that."""
 
 NOT_DONE = """[harness] Not finished: these deliverables are missing, empty, incomplete or still placeholders in the task container:
 {missing}

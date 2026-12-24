@@ -42,6 +42,7 @@ class State:
   feedback_rounds: int = 0  # recompute -> build bounces taken
   fix_started_at: float | None = None  # clock at the start of the current Fix round
   grace_ready: bool = False  # soft limit reached with an unfinished deliverable and time left to extend
+  reads_left: int | None = None  # after the skeleton directive: reads allowed before the first write (None = no limit)
   over_cost: bool = False  # `max_cost_usd` spent: no further fix or feedback rounds
 
   def now(self) -> float:
@@ -96,11 +97,11 @@ def g_time_cut(s: State) -> bool:
 
 def g_done_rejected(s: State) -> bool:
   """A "done" with a non-ok deliverable goes back to the builder (at most `max_done_rejections` times);
-  a deliverable that exists but lacks register IDs or real content sends it back once."""
+  one that exists but only lacks register IDs sends it back once."""
   if not ("ledger" in s.enabled and bool(_missing(s.acceptance)) and s.run.done_rejections < s.cfg.max_done_rejections
           and s.budget.can_start_fix_round(0.0)):
     return False
-  return not only_incomplete(s.acceptance) or getattr(s.run, "incomplete_rejections", 0) < 1
+  return not only_register_ids(s.acceptance) or getattr(s.run, "incomplete_rejections", 0) < 1
 
 
 def g_flips_to_builder(s: State) -> bool:
@@ -208,6 +209,17 @@ def only_incomplete(report: Any) -> bool:
   """True when every non-ok deliverable exists and opens (`incomplete` register or `placeholder` content)."""
   bad = [s for _, s, _ in (getattr(report, "items", None) or []) if s != "ok"]
   return bool(bad) and all(s in PRESENT for s in bad)
+
+
+def only_register_ids(report: Any) -> bool:
+  """True when missing register IDs are the only thing wrong: the check is advisory, so it must not loop."""
+  bad = [s for _, s, _ in (getattr(report, "items", None) or []) if s != "ok"]
+  return bool(bad) and all(s == "incomplete" for s in bad)
+
+
+def unfinished(report: Any) -> list[str]:
+  """What code alone knows to be unfinished; a model verifier could only repeat it."""
+  return [] if only_register_ids(report) else _missing(report)
 
 
 def deliverables_exist(report: Any) -> bool:

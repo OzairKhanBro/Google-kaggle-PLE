@@ -121,6 +121,7 @@ class Toolbox:
     self._fresh: dict[str, tuple[int, str]] = {}  # path -> (epoch, mirror state) from `_mirror_state`
     self._catalog: list[dict[str, Any]] | None = None
     self._clients: dict[str, Any] = {}
+    self.in_prompt: set[str] = set()  # files whose complete text is in every role's first message (`stamp.sources`)
     self.docgraph: Any = None  # `stamp.docgraph.DocGraph`; loaded lazily from <out_dir>/docgraph.json
     self._handlers: dict[str, Callable[..., Any]] = {
         "bash": self.bash, "python": self.python, "hpython": self.hpython,
@@ -415,16 +416,32 @@ class Toolbox:
   async def read_file(self, path: str, start_line: int | None = None, end_line: int | None = None,
                       *, _deadline: float) -> ToolResult:
     full = self._path(path)
+    if full in self.in_prompt and not (start_line or end_line) and not getattr(self.cfg, "readers", False):
+      local = self.ws.local(full) if self.ws is not None else None
+      if local and os.path.exists(local) and await self._mirror_state(full, local) == "same":
+        return ToolResult(f"{full} is already complete in your first message, under \"Source documents\". Use that text.")
     if tools_docs.is_structured(full):
       text = await self._structured(full)
     else:
-      text = (await self.session.read_file(full)).decode("utf-8", "replace")
+      try:
+        text = (await self.session.read_file(full)).decode("utf-8", "replace")
+      except Exception as exc:  # pylint: disable=broad-except
+        if "is a directory" not in str(exc).lower():
+          raise
+        listed = await self.session.exec(f"ls -p {sq(full)}", timeout_sec=30)
+        return ToolResult(self._truncate(f"{full} is a folder; it holds:\n{self._exec_text(listed)}"))
     lines = text.splitlines()
     lo = max(1, int(start_line or 1))
     hi = min(len(lines), int(end_line or len(lines)))
     body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(lo, hi + 1))
     head = f"{full} ({len(lines)} lines" + (f", showing {lo}-{hi}" if (lo, hi) != (1, len(lines)) else "") + ")\n"
-    return ToolResult(self._truncate(head + body, "; the same call cuts the same lines, so read them with start_line and end_line"))
+    limit = int(getattr(self.cfg, "result_chars", 20000) or 20000)
+    if len(head) + len(body) > limit:  # whole lines from the start, so that nothing is lost in the middle
+      shown = body[:max(0, limit - len(head) - 200)].rpartition("\n")[0]
+      if shown:
+        last = lo + shown.count("\n")
+        return ToolResult(f"{head}{shown}\n[cut: this is only lines {lo}-{last} of {len(lines)}. Read on with start_line={last + 1}]")
+    return ToolResult(self._truncate(head + body))
 
   async def _structured(self, full: str) -> str:
     local, temp, note = await self._local_copy(full)

@@ -77,7 +77,7 @@ class Config:
   ws_root: str = os.path.join(os.path.expanduser("~"), "ws")  # harness-side workspace mirror ($HOME/ws)
   site_dir: str = ""  # injected toolkit site dir inside the task container
   vision_ok: bool = True  # flipped off by the recon vision probe
-  share_skeleton_gate: float = 0.35  # directive turn if no deliverable exists by then
+  share_skeleton_gate: float = 0.25  # directive turn if no deliverable exists by then (0.35 left a small model no time)
   max_total_sec: int = 3600  # soft limit: phases are planned on this, not on the 6 h task timeout (0 = timeout)
   soft_grace_sec: int = 600  # one extension past the soft limit when a deliverable is missing or unfinished (0 = off)
   max_cost_usd: float = 20.0  # soft: past it the builder is told to finish and no fix round starts (0 = off)
@@ -90,6 +90,8 @@ class Config:
   docgraph: bool = True  # STAMP_DOCGRAPH=0 disables the document graph (ablation E2b)
   docgraph_timeout_sec: int = 120  # time-box for building the graph over the mirror
   error_breaker: int = 3  # STAMP_ERROR_BREAKER: nudge after N identical tool errors, end the run at 2N (0 = off)
+  sources_share: float = 0.60  # STAMP_SOURCES_SHARE: part of `compact_at_tokens` for the documents in the first message (0 = off)
+  sources_max_tokens: int = 40000  # and at most this much, whatever the window
   register_ids: bool = True  # STAMP_REGISTER_IDS=0 disables the register-ID completeness check (plan 07 T1)
   hooks: dict = dataclasses.field(default_factory=dict)  # tool hooks (ledger/note), not from env
 

@@ -51,13 +51,13 @@ uv run python -m kit check ../.. --cancel-test
 uv tool install google-colab-cli && colab sessions        # once: install and log in
 .venv/bin/python tools/colab_session.py build --tasks roof-deck-design   # no GPU yet: harness and task images
 .venv/bin/python tools/colab_session.py up                 # T4, model, tests, connection (releases the GPU on failure)
-.venv/bin/python tools/colab_client.py run --tasks roof-deck-design
+.venv/bin/python tools/colab_session.py eval --tasks roof-deck-design > runs/local/colab/eval.log 2>&1   # run, save the server logs, release the GPU
 .venv/bin/python tools/colab_client.py status              # at any time
 .venv/bin/python tools/colab_watch.py runs/local/colab/eval.log   # events: phases, errors, stalls, end
-.venv/bin/python tools/colab_session.py down               # release the GPU
+.venv/bin/python tools/colab_session.py down               # release by hand; `eval` does it itself
 ```
 
-The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. `build` freezes the current commit in `~/.cache/plebench/stamp-entry` and `run` evaluates that copy; after a harness change, commit and `build` again. The server releases the GPU after 20 idle minutes. Logs: `runs/local/colab/`. The full server logs are only on the VM: before `down`, `colab download -s stamp /content/stamp_logs/ollama.log <path>` (also `requests.jsonl`, `events.log`); `colab_client.py logs` shows at most 500 lines.
+The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. `build` freezes the current commit in `~/.cache/plebench/stamp-entry` and `run` evaluates that copy; after a harness change, commit and `build` again. The server releases the GPU after 12 idle minutes. Logs: `runs/local/colab/`; `eval` saves the full server logs there in `server-<time>/`. `colab_client.py logs` shows at most 500 lines.
 
 ### From the notebook
 

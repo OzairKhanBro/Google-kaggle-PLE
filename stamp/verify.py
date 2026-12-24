@@ -93,6 +93,10 @@ if moved or newer:
 print(moved, newer)
 """
 
+_VERDICT = r"^[\s*#`_>]*(?:(?:final\s+)?verdict[\s*`_]*[:\-][\s*`_]*)?(pass(?:ed)?|gaps?)"
+_VERDICT_FIRST = re.compile(_VERDICT + r"(?![\w/])", re.I)
+_VERDICT_LATER = re.compile(_VERDICT + r"[\s*`_.:]*$", re.I)  # after some prose only a line that is nothing but the verdict
+
 VERDICT_INSTRUCTION = """
 ## How to report
 When you have finished checking, call the `report_verdict` tool exactly once: `passed=true` with an empty
@@ -588,17 +592,20 @@ def _gap_text(gap: Any) -> str:
   return str(gap).strip()
 
 
-def parse_verdict(text: str) -> Gaps:
-  """`PASS`/`GAPS` text fallback: anything else is one gap holding the whole reply."""
+def parse_verdict(text: str) -> Gaps | None:
+  """`PASS`/`GAPS` text fallback; None when the reply holds no verdict.
+
+  Prose without a verdict once reached the builder as a gap ("I have not yet produced any deliverables"),
+  which sent it after a problem that did not exist.
+  """
   lines = [ln.rstrip() for ln in (text or "").splitlines() if ln.strip()]
-  if not lines:
-    return Gaps(False, ["verifier returned no verdict"])
-  first = lines[0].strip().strip("*#` ").strip()
-  if re.match(r"^pass\b", first, re.I):
+  at, word = next(((n, m.group(1).lower()) for n, ln in enumerate(lines)
+                   if (m := (_VERDICT_LATER if n else _VERDICT_FIRST).match(ln))), (0, ""))
+  if word.startswith("pass"):
     return Gaps(True, [])
-  if re.match(r"^gaps?\b", first, re.I):
+  if word:
     items: list[str] = []
-    for ln in lines[1:]:
+    for ln in lines[at + 1:]:
       m = re.match(r"^\s*(?:\d+[.)]|[-*•])\s+(.*)$", ln)
       if m:
         items.append(m.group(1).strip())
@@ -607,7 +614,7 @@ def parse_verdict(text: str) -> Gaps:
       else:
         items.append(ln.strip())
     return Gaps(False, items or ["GAPS reported without detail"])
-  return Gaps(False, ["\n".join(lines).strip()])
+  return None
 
 
 def hard_rows_md(ledger: Any) -> str:
@@ -632,8 +639,8 @@ def hard_rows_md(ledger: Any) -> str:
 
 
 async def verifier(agent: Any, briefing: Any, ledger: Any, deliverables: list[str], deadline: float,
-                   acceptance_report: Any = None) -> Gaps:
-  """Runs the read-only verifier on a fresh history; returns `Gaps(passed, items)`."""
+                   acceptance_report: Any = None) -> Gaps | None:
+  """Runs the read-only verifier on a fresh history; returns `Gaps(passed, items)`, or None without a verdict."""
   from stamp import prompts  # local: keeps the import graph acyclic with orchestrator
 
   cfg, session = agent.cfg, agent.session

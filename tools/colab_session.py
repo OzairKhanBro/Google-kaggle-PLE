@@ -2,8 +2,8 @@
 
     python tools/colab_session.py build --tasks T   # Mac only: harness and task images, so the GPU does not wait for them
     python tools/colab_session.py up                # allocate a GPU, load and test the model, connect to it
-    python tools/colab_client.py run --tasks T      # the evaluation
-    python tools/colab_session.py down              # release the GPU
+    python tools/colab_session.py eval --tasks T    # the evaluation; saves the server logs and releases the GPU
+    python tools/colab_session.py down              # release the GPU by hand (after `colab_client.py run`)
 
 The model server (`tools/colab_server.py`) stays on the VM's loopback. A supervised SSH forward over the CLI's own
 bridge brings it to `http://localhost:18080`, which the evaluator accepts as a model server on this machine.
@@ -33,7 +33,7 @@ from tools.colab_server import Settings, http_json  # noqa: E402
 
 NAME = "stamp"
 PORT = 18080
-MODEL, CONTEXT = "gemma4:12b-it-qat", 65536  # fits a T4 whole; the image built by `build` is for exactly these
+MODEL, CONTEXT = "gemma4:12b-it-qat", 131072  # fits a T4 whole (64k -> 128k costs 0.5 GB); the image built by `build` is for exactly these
 LOGS = ROOT / "runs" / "local" / "colab"
 KEY = pathlib.Path.home() / ".config" / "colab-cli" / "stamp_ed25519"  # used for nothing else
 PIDS = LOGS / "pids.json"
@@ -44,7 +44,7 @@ sys.path.insert(0, "/content")
 import stamp_server
 srv = stamp_server.Server(stamp_server.Settings(
     model=os.environ["STAMP_MODEL"], min_context=int(os.environ["STAMP_CTX"]), max_context=int(os.environ["STAMP_CTX"]),
-    tunnel="none", api_key=os.environ["STAMP_KEY"], first_request_minutes=20, idle_minutes=20))
+    tunnel="none", api_key=os.environ["STAMP_KEY"], first_request_minutes=20, idle_minutes=12))
 srv.preflight()
 srv.install()
 srv.start()
@@ -126,8 +126,39 @@ def stop_helpers() -> None:
   PIDS.unlink(missing_ok=True)
 
 
+def save_logs(folder: pathlib.Path) -> None:
+  """Copies the full server logs off the VM; a failure is reported and never stops the release."""
+  folder.mkdir(parents=True, exist_ok=True)
+  for name in ("requests.jsonl", "events.log", "ollama.log"):
+    try:
+      if colab("download", "-s", NAME, f"/content/stamp_logs/{name}", str(folder / name), timeout=120).returncode:
+        print(f"could not save {name}", flush=True)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+      print(f"could not save {name}: {type(exc).__name__}", flush=True)
+  print(f"server logs: {folder}", flush=True)
+
+
+def evaluate(argv: list[str]) -> int:
+  """`colab_client.py run`, then the logs, then the release, which happens however the first two end."""
+  code = 1
+  signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that a killed run also reaches the release
+  try:
+    code = subprocess.run([sys.executable, str(ROOT / "tools" / "colab_client.py"), "run", *argv], cwd=ROOT).returncode
+    print(f"eval rc {code}", flush=True)
+    save_logs(LOGS / time.strftime("server-%Y%m%d-%H%M%S"))
+  finally:
+    for n in range(1, 11):  # a dropped network must not leave the GPU allocated
+      if down() == 0:
+        break
+      print(f"release attempt {n} failed; trying again", flush=True)
+      time.sleep(30)
+  return code
+
+
 def down() -> int:
   code = colab("stop", "-s", NAME).returncode if alive() is not False else 0
+  if code and alive() is False:
+    code = 0
   stop_helpers()
   colab_client.STATE.unlink(missing_ok=True)
   print("released" if code == 0 else "`colab stop` failed; check `colab sessions`")
@@ -215,9 +246,14 @@ def main(argv: list[str] | None = None) -> int:
   p.add_argument("--gpu", default="T4")
   sub.add_parser("forward")
   sub.add_parser("down")
-  a = ap.parse_args(argv)
+  sub.add_parser("eval", help="options as for `colab_client.py run`")
+  a, extra = ap.parse_known_args(argv)
+  if extra and a.what != "eval":
+    ap.error(f"unknown arguments: {' '.join(extra)}")
   if not shutil.which("colab"):
     raise SystemExit("The Colab CLI is missing: uv tool install google-colab-cli")
+  if a.what == "eval":
+    return evaluate(extra)
   if a.what == "build":
     return build([t.strip() for t in a.tasks.split(",") if t.strip()], a.config, a.commit)
   return {"up": lambda: up(a.gpu), "forward": forward, "down": down}[a.what]()

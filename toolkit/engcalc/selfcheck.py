@@ -101,6 +101,22 @@ def _thin(text: str) -> str:
     return ""
 
 
+def _bare(rows) -> bool:
+    """True for a sheet with nothing below its header, or with row labels whose value columns are all blank."""
+    kept = []
+    for row in rows:
+        cells = [None if c is None or not str(c).strip() or _FILLER.fullmatch(str(c).strip()) else c for c in row]
+        if any(c is not None for c in cells):
+            kept.append(cells)
+    if any(c is not None and (not isinstance(c, str) or c.startswith("=")) for cells in kept for c in cells):
+        return False  # a number, a date or a formula: more than labels
+    if len(kept) < 2:
+        return True
+    headed = [i for i, c in enumerate(kept[0]) if c is not None]
+    blank = [i for i in headed if all(i >= len(cells) or cells[i] is None for cells in kept[1:])]
+    return len(kept) >= 3 and len(headed) >= 2 and 2 * len(blank) >= len(headed)
+
+
 def _ph_xlsx(p: Path) -> str:
     import openpyxl
 
@@ -108,18 +124,13 @@ def _ph_xlsx(p: Path) -> str:
     try:
         bare = []
         for ws in wb.worksheets:
-            filled = 0
-            for row in ws.iter_rows(values_only=True):
-                cells = [c for c in row if c is not None and str(c).strip() and not _FILLER.fullmatch(str(c).strip())]
-                filled += bool(cells)
-                if filled > 1 or any(not isinstance(c, str) or c.startswith("=") for c in cells):
-                    break  # a second row, a number, a date or a formula: more than a header
-            else:
+            if _bare(ws.iter_rows(max_row=2000, values_only=True)):
                 bare.append(ws.title)
         if len(bare) == len(wb.worksheets):
-            return "every sheet is empty except a header row"
+            return "every sheet is empty except a header row or row labels"
         if len(bare) >= 2 and 2 * len(bare) >= len(wb.worksheets):
-            return f"{len(bare)} of {len(wb.worksheets)} sheets are empty except a header row: {', '.join(bare[:12])}"
+            return (f"{len(bare)} of {len(wb.worksheets)} sheets are empty except a header row or row labels: "
+                    f"{', '.join(bare[:12])}")
         return ""
     finally:
         wb.close()

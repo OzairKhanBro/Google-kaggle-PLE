@@ -293,7 +293,7 @@ async def test_header_only_workbook_in_the_zip_is_a_placeholder():
   assert "schedule.xlsx" in report.items[0][2] and "memo.docx" not in report.items[0][2]
 
 
-async def test_placeholder_rejects_done_once_but_counts_as_present(tmp_path):
+async def test_placeholder_is_sent_back_without_a_model_verifier(tmp_path):
   from stamp.graph import deliverables_exist
 
   report = SimpleNamespace(ok=False, items=[("/a.xlsx", "placeholder", "every sheet is empty"), ("/b.md", "ok", "")])
@@ -306,7 +306,8 @@ async def test_placeholder_rejects_done_once_but_counts_as_present(tmp_path):
 
   kw["acceptance"] = acceptance
   state = await orchestrator.run(session, **kw)
-  assert state.done_rejections == 1 and state.skeleton_directive_sent is False
+  assert state.done_rejections == 3 and state.skeleton_directive_sent is False
+  assert state.fix_rounds == 2 and calls["verify"] == [], "code already knows what is unfinished"
 
 
 async def test_only_mcp_writes_count_as_work(tmp_path):
@@ -475,7 +476,7 @@ async def test_missing_deliverables_skip_the_model_verifier(tmp_path):
   state = await orchestrator.run(session, **kw)
   assert state.path[:7] == ["recon", "plan", "skeleton", "build", "recompute", "verify", "fix"]
   assert len(calls["verify"]) == 1 and state.verify_passed is True, "only the delivered version is verified"
-  assert "not delivered: /app/output/calc.xlsx" in user_texts(phase_calls(llm, "build")[-1]["messages"])[-1]
+  assert "unfinished: /app/output/calc.xlsx" in user_texts(phase_calls(llm, "build")[-1]["messages"])[-1]
 
 
 async def test_zip_without_the_named_files_is_partial():

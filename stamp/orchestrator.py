@@ -63,11 +63,11 @@ from stamp.config import Config
 from stamp.context import History
 from stamp.graph import (  # noqa: F401  (GRAPH, Edge, Guard, State, graph_edges re-exported for figures/tests)
     GRAPH, MIN_VERIFY_SEC, Edge, Guard, State, _missing, deliverables_exist, g_done_rejected, g_fix, g_flips_to_builder, g_skeleton_gate,
-    graph_edges, kind_shares, next_node, only_incomplete,
+    graph_edges, kind_shares, next_node, only_register_ids, unfinished,
 )
 from stamp.ledger import Ledger
 from stamp.llm import LLM
-from stamp.tools import Toolbox
+from stamp.tools import Toolbox, ToolResult
 
 DEFAULT_TOTAL_SEC = 3600.0
 BUILD_PHASES = {"skeleton", "build", "fix"}
@@ -82,6 +82,8 @@ READER_SEC = 300.0
 READER_CHARS = 2500
 WRITE_TOOLS = ("write_file", "edit_file", "push")
 CODE_TOOLS = ("bash", "python", "hpython")
+READ_TOOLS = ("read_file", "view_image", "doc_find", "doc_neighbors", "clause_find", "playbook", "read_docs")
+READS_AFTER_DIRECTIVE = 2  # the builder went on reading for 20 minutes when it was only asked to stop
 DELIVERABLE_EXT = (".zip", ".xlsx", ".docx", ".md", ".py", ".ifc", ".csv", ".json", ".pdf", ".dxf", ".txt")
 _ABS_PATH = re.compile(r"(?<![\w/])(/[\w][\w.\-]*(?:/[\w.\-]+)+)")
 _REL_PATH = re.compile(r"(?<![\w/])(output/[\w.\-/]+)")
@@ -204,6 +206,13 @@ class _Toolbox(Toolbox):
     self.graph_state = state
 
   async def call(self, name: str, args: Any, deadline: float) -> Any:
+    if self.graph_state.reads_left is not None:
+      if name in WRITE_TOOLS or name in ("python", "hpython"):
+        self.graph_state.reads_left = None
+      elif name in READ_TOOLS:
+        if self.graph_state.reads_left <= 0:
+          return ToolResult(prompts.READS_OFF)
+        self.graph_state.reads_left -= 1
     result = await super().call(name, args, deadline)
     if not result.text.startswith("error:") and _touches_deliverable(
         name, args, self.graph_state.run.deliverables, self.graph_state.kind):
@@ -409,6 +418,7 @@ class Orchestrator:
 
   def _setup_tools(self) -> None:
     self.toolbox = _Toolbox(self.session, self.cfg, self.ws, self.st)
+    self.toolbox.in_prompt = set(getattr(self.state.briefing, "sources", None) or ())
     hooks: dict[str, Callable[..., Any]] = {"note": self._note}
     if self.cfg.readers:
       hooks["read_docs"] = self._read_docs
@@ -514,6 +524,7 @@ class Orchestrator:
     if report is None or deliverables_exist(report):
       return None
     self.state.skeleton_directive_sent = True
+    self.st.reads_left = READS_AFTER_DIRECTIVE
     await self._log("skeleton gate: no deliverable yet; directive injected")
     return prompts.render(prompts.SKELETON_DIRECTIVE, deliverables=prompts.bullet(self.state.deliverables))
 
@@ -542,7 +553,7 @@ class Orchestrator:
       return
     elif g_done_rejected(self.st):
       self.state.done_rejections += 1
-      if only_incomplete(self.st.acceptance):
+      if only_register_ids(self.st.acceptance):
         self.state.incomplete_rejections += 1
       user = prompts.render(prompts.NOT_DONE, missing=prompts.bullet(_missing(self.st.acceptance)))
     elif self.pending:
@@ -662,6 +673,7 @@ class Orchestrator:
 
   async def _verify(self) -> None:
     self.state.phases.append("verify")
+    self.st.reads_left = None
     deadline = self.budget.deadline_in(self.budget.phase_len(self.st.shares["verify"]))
     agent = self._agent(self._history())
     gaps = None
@@ -671,11 +683,11 @@ class Orchestrator:
       if stage is not None and self.ws is not None and self.state.acceptance is not None:
         self.state.acceptance.staged = await stage(self.ws, self.state.deliverables)
     try:
-      missing = _missing(self.state.acceptance) if self.st.kind != "world" else []
-      if missing and not deliverables_exist(self.state.acceptance):
+      missing = unfinished(self.state.acceptance) if self.st.kind != "world" else []
+      if missing:
         # nothing to verify yet: the deterministic list is the verdict, and the time goes to the builder
-        await self._log("verify: deliverables are missing; going straight back to the builder")
-        gaps = SimpleNamespace(passed=False, items=[f"{n}. not delivered: {m}" for n, m in enumerate(missing, 1)])
+        await self._log("verify: deliverables are missing or unfinished; going straight back to the builder")
+        gaps = SimpleNamespace(passed=False, items=[f"{n}. not delivered or unfinished: {m}" for n, m in enumerate(missing, 1)])
       else:
         gaps = await _call(self.verifier, agent, self.state.briefing, self.ledger, self.state.deliverables, deadline,
                            acceptance_report=self.state.acceptance)
@@ -683,11 +695,13 @@ class Orchestrator:
       raise
     except Exception as exc:  # pylint: disable=broad-except
       await self._log(f"verifier failed: {type(exc).__name__}: {str(exc)[:300]}")
-      self.caveats.append("the verifier could not run")
     if self.st.fix_started_at is not None:
       self.budget.record_round(self.clock() - self.st.fix_started_at)
       self.st.fix_started_at = None
     self.st.verify_result = gaps
+    if gaps is None:  # an earlier round's verdict is about an earlier version
+      self.state.verify_passed, self.state.gaps = None, []
+      self.caveats.append("the last version was not verified: the verifier gave no usable verdict")
     if gaps is not None:
       self.state.verify_passed = bool(getattr(gaps, "passed", False))
       self.state.gaps = list(getattr(gaps, "items", None) or [])

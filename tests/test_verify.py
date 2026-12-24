@@ -117,9 +117,12 @@ def test_parse_verdict_forms():
   g = verify.parse_verdict("GAPS\n1. calc.xlsx!B7: q = 3100 psf > 3000; reduce B.\n2. memo.md missing section 3.\n")
   assert g.passed is False and len(g.items) == 2 and g.items[0].startswith("calc.xlsx!B7")
   g = verify.parse_verdict("I could not open the file so I cannot say.")
-  assert g.passed is False and g.items == ["I could not open the file so I cannot say."]
-  g = verify.parse_verdict("")
-  assert g.passed is False and len(g.items) == 1
+  assert g is None, "prose without a verdict is not a gap for the builder"
+  assert verify.parse_verdict("I have not yet produced any deliverables.\n- PASS/FAIL criteria unread\nPassing on.") is None
+  g = verify.parse_verdict("Here is what I found.\n\n**Verdict: GAPS**\n1. a.xlsx: wrong unit")
+  assert g.passed is False and g.items == ["a.xlsx: wrong unit"]
+  assert verify.parse_verdict("PASS/FAIL list follows\n- all unread") is None
+  assert verify.parse_verdict("") is None
 
 
 def _agent(tmp_path, replies, session=None):

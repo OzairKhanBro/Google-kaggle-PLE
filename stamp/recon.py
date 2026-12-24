@@ -84,6 +84,8 @@ class Briefing:
   site_dir: str = ""
   required_files: list[str] = dataclasses.field(default_factory=list)  # names a zip deliverable must hold
   docgraph_index: str = ""
+  sources_md: str = ""  # complete text of the main project documents (`stamp.sources.pack`)
+  sources: list[str] = dataclasses.field(default_factory=list)  # their task-container paths
   arch: str = ""  # [rev2] `uname -m` normalised (x86_64 | aarch64); picks the injected native binaries
   # [plan 07 T1] IDs the task enumerates (instruction lists/tables, requirement-like input files);
   # `verify.acceptance` checks register deliverables against them
@@ -102,6 +104,8 @@ class Briefing:
     text = "\n\n".join([self._tree_md(max(400, budget))] + [p for p in parts if p])
     if self.docgraph_index:
       text += "\n\n" + self.docgraph_index[:DOCGRAPH_INDEX_CHARS]
+    if self.sources_md:
+      text += "\n\n" + self.sources_md
     return text
 
   def _deliverables_md(self) -> str:
@@ -527,7 +531,22 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
       await session.log(f"recon: required-ID extraction failed: {type(exc).__name__}: {str(exc)[:300]}")
   if briefing.workspace is not None and getattr(cfg, "docgraph", True):
     briefing.docgraph_index = await bounded("docgraph", probe_docgraph(briefing.workspace, cfg), "")
+  if briefing.workspace is not None:
+    await bounded("sources", probe_sources(briefing, instruction, cfg), None)
   return briefing
+
+
+async def probe_sources(briefing: Briefing, instruction: str, cfg: Any) -> None:
+  """Fills `briefing.sources_md` and `briefing.sources` with the documents that fit the model's window."""
+  from stamp import sources  # pylint: disable=import-outside-toplevel
+
+  budget, ws = sources.budget_chars(cfg), briefing.workspace
+  if budget <= 0:
+    return
+  packed = await asyncio.wait_for(asyncio.to_thread(sources.pack, ws.root, ws.workdir, instruction, budget), 120)
+  briefing.sources_md, briefing.sources = packed.text, packed.included
+  await ws.session.log(f"recon: {len(packed.included)} source documents in the prompt ({len(packed.text)} of {budget} characters); "
+                       f"left out: {', '.join(posixpath.basename(p) for p in packed.left_out[:20]) or 'none'}")
 
 
 async def _value(value: Any) -> Any:
