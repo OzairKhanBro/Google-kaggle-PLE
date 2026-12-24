@@ -461,6 +461,16 @@ class Server:
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
       return {}
 
+  @staticmethod
+  def ram() -> dict:
+    """Total and available system memory in MiB."""
+    try:
+      with open("/proc/meminfo", encoding="ascii") as fh:
+        rows = dict(line.split(":", 1) for line in fh)
+      return {"total_mib": int(rows["MemTotal"].split()[0]) // 1024, "free_mib": int(rows["MemAvailable"].split()[0]) // 1024}
+    except (OSError, KeyError, ValueError):
+      return {}
+
   # step 2
 
   def install(self) -> None:
@@ -516,7 +526,10 @@ class Server:
     time.sleep(2)
     env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{self.s.ollama_port}", "OLLAMA_CONTEXT_LENGTH": str(context),
            "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
-           "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}
+           "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0",
+           # llama-server keeps old prompts (8 GiB by default) and up to 32 checkpoints of ~170 MB in system RAM;
+           # a free Colab VM has 12.7 GB, and the kernel killed the model 55 minutes into the first run
+           "LLAMA_ARG_CACHE_RAM": "2048", "LLAMA_ARG_CTX_CHECKPOINTS": "8"}
     with open(os.path.join(self.s.log_dir, "ollama.log"), "ab") as out:
       self.ollama = subprocess.Popen(["ollama", "serve"], env=env, stdout=out, stderr=out)
     for _ in range(60):
@@ -711,7 +724,7 @@ class Server:
              "totals": dict(st.total), "recent": list(st.recent)[-8:], "restarts": dict(self.restarts),
              "read_tok_s": round(self.prompt_tok_s)}
     out["release_in_min"] = self._release_in(out["idle_min"])
-    out["gpu"] = self.gpu()
+    out["gpu"], out["ram"] = self.gpu(), self.ram()
     return out
 
   def _release_in(self, idle: float) -> float | None:
@@ -763,7 +776,7 @@ class Server:
     return (f"{busy}{left} | {max(0, t.get('requests', 0) - self._warmup)} requests, {t.get('errors', 0)} errors | "
             f"read {t.get('prompt', 0) / 1000:.0f}k (cached {t.get('cached', 0) / 1000:.0f}k), wrote {t.get('output', 0) / 1000:.0f}k"
             f"{f' at {speed[-1]:.0f} tok/s' if speed else ''} | GPU {g.get('util', '?')}% {g.get('used_mib', 0) / 1024:.1f}GB {g.get('temp', '?')}C"
-            f" | up {now['uptime_min']:.0f}m")
+            f" | RAM free {now['ram'].get('free_mib', 0) / 1024:.1f}GB | up {now['uptime_min']:.0f}m")
 
   def _recover_ollama(self, why: str) -> None:
     self.restarts["ollama"] += 1

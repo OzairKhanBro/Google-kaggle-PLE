@@ -131,6 +131,7 @@ def show(st: dict) -> None:
   print(f"  {t.get('requests', 0)} requests, {t.get('errors', 0)} errors; read {t.get('prompt', 0):,} tokens "
         f"({t.get('cached', 0):,} cached), wrote {t.get('output', 0):,}")
   print(f"  GPU {g.get('util', '?')}%, {g.get('used_mib', 0) / 1024:.1f} of {g.get('total_mib', 0) / 1024:.1f} GB, {g.get('temp', '?')} C"
+        + (f"; RAM free {st['ram']['free_mib'] / 1024:.1f} GB" if st.get("ram") else "")
         + (f"; restarts {st['restarts']}" if st.get("restarts") else ""))
   for r in st["recent"][-5:]:
     print(f"    {r['at']}  {r.get('status')}  {r['secs']:>6} s  in {r.get('prompt', '?')}  out {r.get('output', '?')}"

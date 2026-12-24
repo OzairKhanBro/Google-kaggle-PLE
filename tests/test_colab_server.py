@@ -365,3 +365,15 @@ def test_a_port_clash_fails_before_the_download(tmp_path, monkeypatch):
     monkeypatch.setattr(srv, "_run_ollama", lambda size: pytest.fail("started Ollama first"))
     with pytest.raises(colab_server.Failure, match="is taken"):
       srv.start()
+
+
+def test_model_server_memory_is_bounded(tmp_path, monkeypatch):
+  """First Colab run: prompt caches filled the VM's 12.7 GB of RAM and the kernel killed the model."""
+  srv, seen = Server(Settings(log_dir=str(tmp_path))), {}
+  monkeypatch.setattr(colab_server.time, "sleep", lambda s: None)
+  monkeypatch.setattr(colab_server.subprocess, "run", lambda *a, **k: None)
+  monkeypatch.setattr(colab_server.subprocess, "Popen", lambda cmd, env=None, **k: seen.update(env))
+  monkeypatch.setattr(srv, "_ollama_ok", lambda: True)
+  srv._run_ollama(65536)
+  used = int(seen["LLAMA_ARG_CACHE_RAM"]) + 170 * int(seen["LLAMA_ARG_CTX_CHECKPOINTS"])
+  assert used < 4096 and seen["OLLAMA_CONTEXT_LENGTH"] == "65536"
