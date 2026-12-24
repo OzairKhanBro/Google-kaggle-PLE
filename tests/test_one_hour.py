@@ -442,3 +442,72 @@ async def test_one_long_reply_cannot_leave_a_phase_without_a_result(tmp_path):
 class Slow2:
   def schemas(self, role):
     return []
+
+
+# --- findings of the first scored Colab run (roof-deck-design, 2026-12-24) -------------------------------
+
+
+async def test_the_extension_also_covers_a_run_that_ends_in_verification(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "Finished in the extension."}],
+      verify=[["1. gap"], []], accept=[True, False], time_left=21600.0)
+  orig = kw["verifier"]
+
+  async def verifier(*a, **k):
+    clock["t"] = max(clock["t"], clock["start"] + 0.93 * TOTAL)  # no time for a fix round, before the hard cut
+    return await orig(*a, **k)
+
+  kw["verifier"] = verifier
+  state = await orchestrator.run(session, **kw)
+  assert "extended by 10 minutes" in session.final_message and "Finished in the extension." in session.final_message
+  assert state.path.count("build") == 2
+
+
+async def test_missing_deliverables_skip_the_model_verifier(tmp_path):
+  session, llm, clock, calls, kw = make(
+      tmp_path, [{"text": "plan"}, {"text": "done"}, {"text": "wrote them"}],
+      accept=[False, True, True, True], cfg=Config(fake_llm=True, max_done_rejections=0))
+  state = await orchestrator.run(session, **kw)
+  assert state.path[:7] == ["recon", "plan", "skeleton", "build", "recompute", "verify", "fix"]
+  assert len(calls["verify"]) == 1 and state.verify_passed is True, "only the delivered version is verified"
+  assert "not delivered: /app/output/calc.xlsx" in user_texts(phase_calls(llm, "build")[-1]["messages"])[-1]
+
+
+async def test_zip_without_the_named_files_is_partial():
+  from stamp import recon
+  from stamp.graph import deliverables_exist
+
+  text = ("Read task.md. Write output/submission.zip holding deck_design.xlsx, roof_plan.dxf and register.xlsx. "
+          "Loads are in loads.csv; the blank register.xlsx is in templates/.")
+  tree = ["/w/task.md", "/w/project/loads.csv", "/w/templates/register.xlsx"]
+  names = recon.required_files(text, tree)
+  assert names == ["deck_design.xlsx", "roof_plan.dxf", "register.xlsx"]
+  buf = io.BytesIO()
+  with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("deck_design.xlsx", _xlsx(["zone", "gage"], ["Z1", 20]))
+  path = "/w/output/submission.zip"
+  session = ExecSession(workdir="/w")
+  session.files[path] = buf.getvalue()
+  session.on("__STAMP_STAT__", lambda c: f"0 file {len(buf.getvalue())}", anywhere=True)
+  session.on("python3 -c", lambda c: "None\ndeck_design.xlsx\n")
+  report = await verify.acceptance(session, None, [path], required_files=names)
+  assert report.items[0][1] == "partial" and "roof_plan.dxf, register.xlsx" in report.items[0][2]
+  assert not deliverables_exist(report)
+  assert (await verify.acceptance(session, None, [path], required_files=names[:1])).ok
+
+
+async def test_wrong_path_gets_a_suggestion(tmp_path):
+  root = tmp_path / "ws"
+  (root / "project" / "30_structural").mkdir(parents=True)
+  (root / "project" / "30_structural" / "LAT-2026-003_Lateral_Analysis_Report.pdf").write_bytes(b"x")
+  session = FakeSession(workdir="/w")
+
+  async def read_file(path):
+    raise taskbridge.TaskError(f"could not read {path}: no such file or directory")
+
+  session.read_file = read_file
+  ws = SimpleNamespace(local=lambda p: None, mirrored=True, root=str(root), workdir="/w")
+  tb = Toolbox(session, Config(out_dir=str(tmp_path / "o")), ws)
+  out = await tb.call("read_file", {"path": "/filesystem/project/Lateral_Analysis_Report.pdf"}, time.monotonic() + 60)
+  assert out.text.startswith("error:")
+  assert "Did you mean: /w/project/30_structural/LAT-2026-003_Lateral_Analysis_Report.pdf" in out.text

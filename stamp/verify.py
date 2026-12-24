@@ -64,7 +64,7 @@ ZIP_CHECK = ("python3 -c \"import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); p
              "print('\\n'.join(z.namelist()))\" {path}")
 ZIP_BUILD = (
     "python3 -c \"import os,sys,zipfile; d,out=sys.argv[1],os.path.abspath(sys.argv[2]); "
-    "fs=[os.path.join(r,f) for r,_,n in os.walk(d) for f in n if os.path.abspath(os.path.join(r,f))!=out]; "
+    "fs=[os.path.join(r,f) for r,_,n in os.walk(d) for f in n if f[0]!='.' and os.path.abspath(os.path.join(r,f))!=out]; "
     "sys.exit(3) if not fs else None; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); "
     "[z.write(f,os.path.relpath(f,d)) for f in fs]; z.close(); print(len(fs))\" {dir} {zip}")
 
@@ -123,9 +123,10 @@ class Gaps:
 
 
 async def acceptance(session: Any, ws: Any, deliverables: list[str], cfg: Any = None,
-                     required_ids: Any = (), ledger: Any = None) -> Report:
+                     required_ids: Any = (), ledger: Any = None, required_files: Any = ()) -> Report:
   """Checks every listed path literally; never raises (failures become `error:` details).
 
+  A zip that lacks a name in `required_files` (recon) is `partial`.
   `required_ids` (recon's `briefing.required_ids`) and `ledger` drive the register-ID check
   (module docstring); it is skipped when `cfg.register_ids` is off.
   """
@@ -152,6 +153,12 @@ async def acceptance(session: Any, ws: Any, deliverables: list[str], cfg: Any = 
     except Exception as exc:  # pylint: disable=broad-except
       status, detail = "error", f"error: {type(exc).__name__}: {str(exc)[:200]}"
     items.append((path, status, detail))
+  for n, path in enumerate(paths):
+    if path in members and required_files:  # a zip that opens: does it hold every file the instruction names?
+      held = {posixpath.basename(m).lower() for m in members[path]}
+      lacking = [f for f in required_files if f.lower() not in held]
+      if lacking:
+        items[n] = (path, "partial", f"{len(members[path])} members; not in the zip: {', '.join(lacking[:MAX_MISSING])}")
   if getattr(cfg, "register_ids", True) and (list(required_ids or ()) or _hard_ids(ledger)):
     try:
       await _register_gate(session, ws, paths, probes, items, workdir, list(required_ids or ()), ledger)

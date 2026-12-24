@@ -47,8 +47,17 @@ Status key: [ ] todo, [~] in progress, [x] done
   - 1 h soft limit with one 10 min extension; parallel read-only tool calls; soft cost limit; optional parallel readers (`configs/full-readers.env`), `configs/full-serial-tools.env` as the ablation of parallel calls.
   - Nine defects fixed, each reproduced first and covered by a test (`tests/test_one_hour.py`): the verifier missed rows marked met and the builder could weaken hard rows; outages over 4 min ended the task; a fix reply replaced the findings in the final message; a cut-off reply counted as done; MCP reads passed the world gate; header-only files passed; compaction rewrote the prompt prefix on most turns; failing commands never tripped the breaker; `read_file` could show a stale mirror copy.
   - Token estimates now follow the prompt sizes the endpoint reports.
-- [x] C4 Colab evaluation server (2026-12-24): `tools/colab_server.py` (gateway, supervision), generated notebook, `tools/colab_client.py` for the Mac. Tested against a fake Ollama and end to end with the local Ollama; not yet run on a Colab GPU.
+- [x] C4 Colab evaluation server (2026-12-24): `tools/colab_server.py` (gateway, supervision), generated notebook, `tools/colab_client.py` for the Mac. Used for the first Colab run below; `tools/colab_session.py` runs it from the terminal without a tunnel.
   - Tests: 651 passed.
+
+- [x] D1b first Colab run (2026-12-24): `roof-deck-design`, `gemma4:12b-it-qat` on a free T4 (65k context, ~15 tokens/s written), harness commit 7b4f9df, 58 min, 83 requests, 1.40M input tokens (82% cached), 32k output. **Score 0.0**: the zip held 1 of 4 files, a workbook skeleton. The chain (Colab, SSH forward, Docker, grader) held for the whole run. Causes in the harness, all fixed afterwards with tests:
+  - the plan was empty: the planner's last reply ran into the phase deadline;
+  - 6 history summaries took 1,032 s, over a third of the model time: trimming and summarising shared one threshold on a small window;
+  - ~9 min went into verifying a package that did not exist; a missing deliverable now goes straight back to the builder;
+  - the 10 min extension did not cover a run that ends in verification;
+  - a zip without the files the instruction names was `ok`; it is now `partial` (checked on the 9 local zip tasks: no false names);
+  - the model server filled the VM's system RAM and was killed once at 55 min (it recovered in under a minute); its caches are now bounded.
+  - The model never put two tool calls in one reply, so parallel calls had no effect on this run.
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.

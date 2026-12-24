@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 982" role="img" aria-labelledby="title">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 1012" role="img" aria-labelledby="title">
 <title id="title">STAMP orchestrator state graph</title>
 <style>
   :root { --bg:#fcfcfb; --fg:#17212a; --muted:#526574; --rule:#ccd7de; --edge:#1765a6; }
@@ -9,7 +9,7 @@
   .rule { stroke:var(--rule); } .edge { stroke:var(--edge); fill:none; }
   .disabled text { fill:var(--muted); } .disabled .edge { stroke-dasharray:3 2; }
 </style>
-<rect class="bg" width="1060" height="982"/>
+<rect class="bg" width="1060" height="1012"/>
 <text class="title" x="40" y="41">STAMP orchestrator</text>
 <text x="40" y="69">Each phase takes the first eligible transition. Dashed arrows mark switches disabled by this configuration.</text>
 <line class="rule" x1="32" x2="1028" y1="86" y2="86"/>
@@ -44,16 +44,17 @@
 <g class=""><path class="edge" d="M175 671h32l-5 -4m5 4l-5 4"/><text x="222" y="676">Finalize</text><text x="352" y="676">builder done, no verify</text><text class="knob" x="785" y="676"></text></g>
 <line class="rule" x1="32" x2="1028" y1="686" y2="686"/>
 <text class="phase" x="40" y="706">Verify</text>
-<g class=""><path class="edge" d="M175 701h32l-5 -4m5 4l-5 4"/><text x="222" y="706">Fix</text><text x="352" y="706">gaps and can_start_fix_round(measured round)</text><text class="knob" x="785" y="706">STAMP_MAX_FIX_ROUNDS</text></g>
-<g class=""><path class="edge" d="M175 731h32l-5 -4m5 4l-5 4"/><text x="222" y="736">Finalize</text><text x="352" y="736">PASS, or no time for another round</text><text class="knob" x="785" y="736"></text></g>
-<line class="rule" x1="32" x2="1028" y1="746" y2="746"/>
-<text class="phase" x="40" y="766">Fix</text>
-<g class=""><path class="edge" d="M175 761h32l-5 -4m5 4l-5 4"/><text x="222" y="766">Build</text><text x="352" y="766">soft limit, deliverable unfinished: extend once</text><text class="knob" x="785" y="766">STAMP_SOFT_GRACE_SEC</text></g>
-<g class=""><path class="edge" d="M175 791h32l-5 -4m5 4l-5 4"/><text x="222" y="796">Finalize</text><text x="352" y="796">T - margin reached</text><text class="knob" x="785" y="796">STAMP_FINISH_MARGIN_SEC</text></g>
-<g class=""><path class="edge" d="M175 821h32l-5 -4m5 4l-5 4"/><text x="222" y="826">Recompute</text><text x="352" y="826">ledger on: recompute checks</text><text class="knob" x="785" y="826">STAMP_PHASES=ledger</text></g>
-<g class=""><path class="edge" d="M175 851h32l-5 -4m5 4l-5 4"/><text x="222" y="856">Verify</text><text x="352" y="856">verify on and time left</text><text class="knob" x="785" y="856">STAMP_PHASES=verify</text></g>
-<g class=""><path class="edge" d="M175 881h32l-5 -4m5 4l-5 4"/><text x="222" y="886">Finalize</text><text x="352" y="886">no verify</text><text class="knob" x="785" y="886"></text></g>
-<line class="rule" x1="32" x2="1028" y1="896" y2="896"/>
-<text class="phase" x="40" y="916">Finalize</text>
-<g class=""><path class="edge" d="M175 911h32l-5 -4m5 4l-5 4"/><text x="222" y="916">Done</text><text x="352" y="916">always</text><text class="knob" x="785" y="916"></text></g>
+<g class=""><path class="edge" d="M175 701h32l-5 -4m5 4l-5 4"/><text x="222" y="706">Build</text><text x="352" y="706">soft limit, deliverable unfinished: extend once</text><text class="knob" x="785" y="706">STAMP_SOFT_GRACE_SEC</text></g>
+<g class=""><path class="edge" d="M175 731h32l-5 -4m5 4l-5 4"/><text x="222" y="736">Fix</text><text x="352" y="736">gaps and can_start_fix_round(measured round)</text><text class="knob" x="785" y="736">STAMP_MAX_FIX_ROUNDS</text></g>
+<g class=""><path class="edge" d="M175 761h32l-5 -4m5 4l-5 4"/><text x="222" y="766">Finalize</text><text x="352" y="766">PASS, or no time for another round</text><text class="knob" x="785" y="766"></text></g>
+<line class="rule" x1="32" x2="1028" y1="776" y2="776"/>
+<text class="phase" x="40" y="796">Fix</text>
+<g class=""><path class="edge" d="M175 791h32l-5 -4m5 4l-5 4"/><text x="222" y="796">Build</text><text x="352" y="796">soft limit, deliverable unfinished: extend once</text><text class="knob" x="785" y="796">STAMP_SOFT_GRACE_SEC</text></g>
+<g class=""><path class="edge" d="M175 821h32l-5 -4m5 4l-5 4"/><text x="222" y="826">Finalize</text><text x="352" y="826">T - margin reached</text><text class="knob" x="785" y="826">STAMP_FINISH_MARGIN_SEC</text></g>
+<g class=""><path class="edge" d="M175 851h32l-5 -4m5 4l-5 4"/><text x="222" y="856">Recompute</text><text x="352" y="856">ledger on: recompute checks</text><text class="knob" x="785" y="856">STAMP_PHASES=ledger</text></g>
+<g class=""><path class="edge" d="M175 881h32l-5 -4m5 4l-5 4"/><text x="222" y="886">Verify</text><text x="352" y="886">verify on and time left</text><text class="knob" x="785" y="886">STAMP_PHASES=verify</text></g>
+<g class=""><path class="edge" d="M175 911h32l-5 -4m5 4l-5 4"/><text x="222" y="916">Finalize</text><text x="352" y="916">no verify</text><text class="knob" x="785" y="916"></text></g>
+<line class="rule" x1="32" x2="1028" y1="926" y2="926"/>
+<text class="phase" x="40" y="946">Finalize</text>
+<g class=""><path class="edge" d="M175 941h32l-5 -4m5 4l-5 4"/><text x="222" y="946">Done</text><text x="352" y="946">always</text><text class="knob" x="785" y="946"></text></g>
 </svg>

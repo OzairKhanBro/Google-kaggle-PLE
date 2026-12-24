@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import difflib
 import hashlib
 import json
 import os
@@ -247,7 +248,25 @@ class Toolbox:
     except (taskbridge.Cancelled, asyncio.CancelledError):
       raise
     except Exception as exc:  # pylint: disable=broad-except
-      return ToolResult(f"error: {type(exc).__name__}: {str(exc)[:1000]}")
+      hint = ""
+      if name in ("read_file", "view_image") and "no such file" in str(exc).lower():
+        hint = await asyncio.to_thread(self._similar, str(args.get("path") or ""))
+      return ToolResult(f"error: {type(exc).__name__}: {str(exc)[:1000]}{hint}")
+
+  def _similar(self, path: str) -> str:
+    """Paths of mirrored files whose name resembles `path`'s, for a wrong guess."""
+    if self.ws is None or not getattr(self.ws, "mirrored", False):
+      return ""
+    names: dict[str, list[str]] = {}
+    for folder, _, files in os.walk(self.ws.root):
+      for f in files:
+        names.setdefault(f.lower(), []).append(os.path.relpath(os.path.join(folder, f), self.ws.root))
+      if len(names) > 5000:
+        break
+    wanted = os.path.basename(path.rstrip("/")).lower()
+    close = [wanted] if wanted in names else difflib.get_close_matches(wanted, names, n=3, cutoff=0.6)
+    found = [os.path.join(self.ws.workdir, rel) for c in close for rel in names[c]][:4]
+    return ". Did you mean: " + ", ".join(found) if found else ""
 
   # --- helpers ------------------------------------------------------------------
 

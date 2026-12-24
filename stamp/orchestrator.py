@@ -53,6 +53,7 @@ import posixpath
 import re
 import tempfile
 import time
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from stamp import prompts, taskbridge
@@ -73,6 +74,7 @@ BUILD_PHASES = {"skeleton", "build", "fix"}
 MIN_FIX_SEC = 120.0
 EARLIER_SUMMARY = "\n\nEarlier summary (where the two differ, the text above is current):\n"
 MIN_GRACE_SEC = 120.0  # a shorter extension is not worth a builder turn
+GRACE_FROM_SHARE = 0.25  # the extension is for runs that used up their time, not for a builder that gave up early
 SUMMARY_CHARS = 12000
 KEEP_DIR = "/tmp/stamp-keep"  # task-container copies of the deliverables, taken before a Fix round
 KEEP_MAX_MB = 200
@@ -310,7 +312,8 @@ class Orchestrator:
       self.state.path.append(node)
       await self.nodes[node]()
       self.st.over_cost = self._over_cost()
-      self.st.grace_ready = await self._grace_ready(node)
+      self.st.grace_ready = False
+      self.st.grace_ready = next_node(node, self.st) == "finalize" and await self._grace_ready()
       target = next_node(node, self.st)
       if self.st.grace_ready:
         await self._start_grace()
@@ -321,9 +324,9 @@ class Orchestrator:
 
   # --- soft limits -------------------------------------------------------------------
 
-  async def _grace_ready(self, node: str) -> bool:
-    """True once, when the soft limit is reached with an unfinished deliverable and the task has time left."""
-    if (self.graced or node not in ("skeleton", "build", "recompute", "fix") or not self.st.time_cut()
+  async def _grace_ready(self) -> bool:
+    """True once: the run is about to finalize near the soft limit, a deliverable is unfinished, the task has time left."""
+    if (self.graced or self.budget.left_sec() > GRACE_FROM_SHARE * self.budget.total
         or self.cfg.soft_grace_sec <= 0 or self.budget.hard_end - self.budget.end < MIN_GRACE_SEC):
       return False
     report = await self._acceptance()
@@ -660,8 +663,14 @@ class Orchestrator:
       if stage is not None and self.ws is not None and self.state.acceptance is not None:
         self.state.acceptance.staged = await stage(self.ws, self.state.deliverables)
     try:
-      gaps = await _call(self.verifier, agent, self.state.briefing, self.ledger, self.state.deliverables, deadline,
-                         acceptance_report=self.state.acceptance)
+      missing = _missing(self.state.acceptance) if self.st.kind != "world" else []
+      if missing and not deliverables_exist(self.state.acceptance):
+        # nothing to verify yet: the deterministic list is the verdict, and the time goes to the builder
+        await self._log("verify: deliverables are missing; going straight back to the builder")
+        gaps = SimpleNamespace(passed=False, items=[f"{n}. not delivered: {m}" for n, m in enumerate(missing, 1)])
+      else:
+        gaps = await _call(self.verifier, agent, self.state.briefing, self.ledger, self.state.deliverables, deadline,
+                           acceptance_report=self.state.acceptance)
     except taskbridge.Cancelled:
       raise
     except Exception as exc:  # pylint: disable=broad-except
@@ -699,6 +708,7 @@ class Orchestrator:
       try:
         return await _call(self.acceptance, self.session, self.ws, deliverables, cfg=self.cfg,
                            required_ids=list(getattr(self.state.briefing, "required_ids", None) or ()),
+                           required_files=list(getattr(self.state.briefing, "required_files", None) or ()),
                            ledger=self.ledger if "ledger" in self.enabled else None)
       except taskbridge.Cancelled:
         raise

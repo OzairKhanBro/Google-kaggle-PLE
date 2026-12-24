@@ -155,6 +155,7 @@ GRAPH: dict[str, list[Edge]] = {
         Edge(g_always, "finalize", "builder done, no verify", ""),
     ],
     "verify": [
+        Edge(g_grace, "build", "soft limit, deliverable unfinished: extend once", "STAMP_SOFT_GRACE_SEC"),
         Edge(g_fix, "fix", "gaps and can_start_fix_round(measured round)", "STAMP_MAX_FIX_ROUNDS"),
         Edge(g_always, "finalize", "PASS, or no time for another round", ""),
     ],
@@ -199,7 +200,7 @@ def _missing(report: Any) -> list[str]:
   """The non-ok deliverables of a failed acceptance; `incomplete` and `placeholder` ones say what is missing."""
   if report is None or getattr(report, "ok", True):
     return []
-  return [f"{p} ({s}: {d})" if s in ("incomplete", "placeholder") else p
+  return [f"{p} ({s}: {d})" if s in ("incomplete", "placeholder", "partial") else p
           for p, s, d in (getattr(report, "items", None) or []) if s != "ok"] or ["(see acceptance report)"]
 
 

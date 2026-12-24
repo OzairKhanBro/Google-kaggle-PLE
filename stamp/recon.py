@@ -82,6 +82,7 @@ class Briefing:
   # toolkit site dir ("" when none) and the document graph index for the prompts ("" when off/failed)
   workspace: Any = None
   site_dir: str = ""
+  required_files: list[str] = dataclasses.field(default_factory=list)  # names a zip deliverable must hold
   docgraph_index: str = ""
   arch: str = ""  # [rev2] `uname -m` normalised (x86_64 | aarch64); picks the injected native binaries
   # [plan 07 T1] IDs the task enumerates (instruction lists/tables, requirement-like input files);
@@ -168,6 +169,21 @@ def _human(size: int) -> str:
 
 
 # --- deliverables -------------------------------------------------------------
+
+
+def required_files(instruction: str, tree: Any = ()) -> list[str]:
+  """File names the instruction mentions that are not among the inputs, so they are for the agent to write.
+
+  A name that exists only below a template folder counts too. Used for the contents of a zip deliverable.
+  """
+  inputs = {posixpath.basename(p).lower() for p in tree if "template" not in posixpath.dirname(p).lower()}
+  out: list[str] = []
+  for m in _BARE_FILE.finditer(instruction or ""):
+    name = m.group(0)
+    if name.lower().endswith(".zip") or name.lower() in inputs or name in out:
+      continue
+    out.append(name)
+  return out
 
 
 def deliverables(instruction: str, existing: Any = (), workdir: str = "") -> list[str]:
@@ -463,6 +479,8 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
   briefing = Briefing(python, packages, has_pip, tree, wanted, None, total_mb, True)
   briefing.kind = classify_kind(instruction, wanted, getattr(session, "mcp_servers", None))
   briefing.discipline_hint = discipline_hint(instruction)
+  if any(p.lower().endswith(".zip") for p in wanted):
+    briefing.required_files = required_files(instruction, [p for p, _, _ in tree])
   briefing.arch = arch  # inject picks binaries by arch
   sem = asyncio.Semaphore(CONCURRENCY)
 
@@ -493,7 +511,7 @@ async def probe(session: Any, task: dict[str, Any], llm: Any = None, cfg: Any = 
       f"recon: python {python or 'none'} ({briefing.arch or 'arch?'}), {len(packages)} packages, pip={has_pip}, {len(tree)} files "
       f"({total_mb} MB), deliverables={wanted}, mcp={ {k: len(v) for k, v in (briefing.mcp_index or {}).items()} }, "
       f"vision={briefing.vision_ok}, kind={briefing.kind}, discipline={briefing.discipline_hint or '-'}, "
-      f"mirrored={bool(briefing.workspace)}, site={briefing.site_dir or 'none'}"
+      f"mirrored={bool(briefing.workspace)}, site={briefing.site_dir or 'none'}, zip contents={briefing.required_files}"
   )
   if getattr(cfg, "register_ids", True):
     try:
