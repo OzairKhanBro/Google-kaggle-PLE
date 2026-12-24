@@ -731,3 +731,28 @@ def test_a_workbook_with_mostly_header_only_sheets_is_a_placeholder(tmp_path):
 
   assert "4 of 6 sheets" in book("a.xlsx", 4, 2) and "S0" in book("a.xlsx", 4, 2)
   assert book("b.xlsx", 1, 1) == "" and book("c.xlsx", 2, 3) == ""
+
+
+def test_result_sheets_that_hold_only_zeros_are_a_placeholder(tmp_path):
+  """D1f: three result sheets of zeros were delivered as a finished design."""
+  import openpyxl
+  from toolkit.engcalc import selfcheck
+
+  def book(*sheets):
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for n, rows in enumerate(sheets):
+      ws = wb.create_sheet(f"S{n}")
+      for row in rows:
+        ws.append(row)
+    wb.save(tmp_path / "a.xlsx")
+    return selfcheck.placeholder(tmp_path / "a.xlsx")
+
+  head = ["zone", "demand", "capacity", "ratio"]
+  zeros = [head] + [[f"Z{n}", 0, 0.0, 0] for n in range(4)]
+  real = [head] + [[f"Z{n}", 0, 210.5, 0] for n in range(4)]
+  told = book(zeros, zeros, real)
+  assert "S0, S1" in told and "S2" not in told and "never invent" in told
+  assert book(zeros) and not book(real, real)
+  assert not book(zeros, real), "one table may be zero for a reason"
+  assert not book([head, ["Z1", 0, 0, 0]], [head, ["Z1", 0, 0, 0]], real), "too few cells to tell"

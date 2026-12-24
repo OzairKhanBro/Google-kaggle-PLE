@@ -99,7 +99,7 @@ Status key: [ ] todo, [~] in progress, [x] done
   Causes, fixed afterwards with tests, not yet run with the model:
   - plan and verdict were both empty: turning thinking off changes the start of the prompt, so 39k tokens were read again (80 of the 101 s of the plan's wrap-up), and an unfinished reply leaves nothing. The harness now measures the endpoint's speeds, reserves time for both and limits the answer to what fits. Without a verdict there was no fix round, although time was left;
   - 2 build replies ran into the limit of 6,144 tokens (796 s). The text of the first stayed in the conversation, the second left nothing. The thinking of such a reply is now quoted back when the server returns it; whether Ollama does is not shown.
-  Open: the package looks complete but is mostly empty of results. `CalcSummary`, `Diaphragm` and `Drifts` hold only zeros, `BOM` round guesses, the drawing 4 entities. The check for unfinished sheets lets a table of zeros pass.
+  Open: the package looks complete but is mostly empty of results. `CalcSummary`, `Diaphragm` and `Drifts` hold only zeros, `BOM` round guesses, the drawing 4 entities. Fixed afterwards with a test: two or more result sheets of zeros now count as unfinished and go back to the builder, which is told to calculate and never to invent a value; the check catches this run's workbook. Not yet run with the model.
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.

@@ -117,20 +117,33 @@ def _bare(rows) -> bool:
     return len(kept) >= 3 and len(headed) >= 2 and 2 * len(blank) >= len(headed)
 
 
+def _only_zeros(rows) -> bool:
+    """A table of at least 8 numbers in 2 rows or more, all of them 0."""
+    numbers = [[v for v in r if isinstance(v, (int, float)) and not isinstance(v, bool)] for r in rows]
+    numbers = [r for r in numbers if r]
+    return len(numbers) >= 2 and sum(map(len, numbers)) >= 8 and not any(v for r in numbers for v in r)
+
+
 def _ph_xlsx(p: Path) -> str:
     import openpyxl
 
     wb = openpyxl.load_workbook(p, read_only=True)
     try:
-        bare = []
+        bare, zero = [], []
         for ws in wb.worksheets:
-            if _bare(ws.iter_rows(max_row=2000, values_only=True)):
+            rows = list(ws.iter_rows(max_row=2000, values_only=True))
+            if _bare(rows):
                 bare.append(ws.title)
+            elif _only_zeros(rows):
+                zero.append(ws.title)
         if len(bare) == len(wb.worksheets):
             return "every sheet is empty except a header row or row labels"
         if len(bare) >= 2 and 2 * len(bare) >= len(wb.worksheets):
             return (f"{len(bare)} of {len(wb.worksheets)} sheets are empty except a header row or row labels: "
                     f"{', '.join(bare[:12])}")
+        if len(zero) >= 2 or len(zero) == len(wb.worksheets):  # one table may be zero for a reason
+            return (f"every number is 0 in {', '.join(zero[:12])}: calculate these values from the source documents; "
+                    "leave a value you cannot calculate blank and say why, never invent one")
         return ""
     finally:
         wb.close()
