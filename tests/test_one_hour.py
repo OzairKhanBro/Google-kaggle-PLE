@@ -511,3 +511,11 @@ async def test_wrong_path_gets_a_suggestion(tmp_path):
   out = await tb.call("read_file", {"path": "/filesystem/project/Lateral_Analysis_Report.pdf"}, time.monotonic() + 60)
   assert out.text.startswith("error:")
   assert "Did you mean: /w/project/30_structural/LAT-2026-003_Lateral_Analysis_Report.pdf" in out.text
+
+
+async def test_a_tool_call_written_as_text_is_not_an_answer(tmp_path):
+  """gemini-3.6-flash, 2026-12-24."""
+  llm = Scripted(say('[call:read_file{path:"/app/a.txt"}, call:read_file{path:"/app/b.txt"}]'), say("M = 156 kNm"))
+  a = agent_for(tmp_path, llm, Slow())
+  assert await go(a) == "M = 156 kNm" and "written as text" in a.history.messages[3]["content"]
+  assert await go(agent_for(tmp_path, Scripted(say("Call: the owner asked for 3 spans.")), Slow())) == "Call: the owner asked for 3 spans."

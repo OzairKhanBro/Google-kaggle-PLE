@@ -38,6 +38,7 @@ MAX_BATCH_IMAGES = 4
 MAX_NUDGES = 3
 PARALLEL_TOOLS = frozenset({"read_file", "view_image", "doc_find", "doc_neighbors", "clause_find", "playbook",
                             "mcp_find", "mcp_read", "read_docs", "ledger", "note"})
+TEXT_CALL_RE = re.compile(r"^\s*\[?(?:call|tool_call|tool call)\s*:\s*\w+\s*[{(]", re.I)  # a tool call written as prose
 FAILED_RE = re.compile(r"\[exit code -?\d+\]|\[timed out\]")
 CUT_MESSAGE = ("[harness] Your last reply was {what}, so nothing was done with it. Continue from where you were: make the next "
                "tool call, in smaller steps if a file or script was too long, or give your final answer as text.")
@@ -107,12 +108,14 @@ class Agent:
         return last_text
       self.steps += 1
       history.observe(reply.usage.input_tokens)
-      cut = reply.finish_reason == "length" or not (reply.text or "").strip()
+      as_text = bool(TEXT_CALL_RE.match(reply.text or ""))
+      cut = reply.finish_reason == "length" or not (reply.text or "").strip() or as_text
       if cut and not reply.tool_calls and not wrap and nudges < MAX_NUDGES:
         nudges += 1
         history.append({**reply.raw_message, "content": reply.raw_message.get("content") or "(no answer)"})
         history.append({"role": "user", "content": CUT_MESSAGE.format(
-            what="cut off at the output limit" if reply.finish_reason == "length" else "empty")})
+            what="a tool call written as text instead of a real one" if as_text else
+            "cut off at the output limit" if reply.finish_reason == "length" else "empty")})
         continue
       nudges = 0
       history.append(reply.raw_message)
