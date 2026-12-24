@@ -26,7 +26,9 @@ gate, fresh-context LLM verifier, and the Finalize fixups.
   builder's claim, its check and any change made after planning, plus the
   briefing and the acceptance listing; the model ends with a `report_verdict`
   tool call, with `PASS`/`GAPS` text parsing as the fallback.
-- `finalize(session, ws, deliverables)`: builds a missing `.zip` deliverable
+- `repair_zips(session, deliverables)`: moves members stored under the zip's own absolute path to the top of the zip
+  and takes over files next to the zip that were changed after it was made.
+- `finalize(session, ws, deliverables)`: repairs the zips and builds a missing `.zip` deliverable
   from the files in its directory (or `output/`); never touches `final_message`.
 """
 
@@ -67,6 +69,29 @@ ZIP_BUILD = (
     "fs=[os.path.join(r,f) for r,_,n in os.walk(d) for f in n if f[0]!='.' and os.path.abspath(os.path.join(r,f))!=out]; "
     "sys.exit(3) if not fs else None; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); "
     "[z.write(f,os.path.relpath(f,d)) for f in fs]; z.close(); print(len(fs))\" {dir} {zip}")
+
+# Runs in the task container: argv[1] = zip. Prints "<members moved to the top> <members replaced by a newer file>".
+ZIP_REPAIR = """
+import os, sys, zipfile
+out = os.path.abspath(sys.argv[1]); d = os.path.dirname(out); own = d.strip("/") + "/"
+data, moved, newer, made = {}, 0, 0, os.path.getmtime(out)
+with zipfile.ZipFile(out) as z:
+    infos = [i for i in z.infolist() if not i.is_dir()]
+    if sum(i.file_size for i in infos) > 500e6: sys.exit("too large")
+    for i in infos:
+        name, body = i.filename, z.read(i)
+        if name.startswith(own): name = name[len(own):]; moved += 1
+        loose = os.path.join(d, name)
+        if ".." not in name.split("/") and os.path.isfile(loose) and os.path.getmtime(loose) > made:
+            now = open(loose, "rb").read()
+            if now and now != body and (body[:2] == b"PK") == (now[:2] == b"PK"): body = now; newer += 1
+        data[name] = body
+if moved or newer:
+    with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
+        for name, body in data.items(): z.writestr(name, body)
+    os.replace(out + ".tmp", out)
+print(moved, newer)
+"""
 
 VERDICT_INSTRUCTION = """
 ## How to report
@@ -638,7 +663,8 @@ async def verifier(agent: Any, briefing: Any, ledger: Any, deliverables: list[st
 
   try:
     text = await agent.run(system, user, role="ro", effort=getattr(cfg, "effort_verify", "high"),
-                           deadline=deadline, stop_when=stop_when, phase="verify")
+                           deadline=deadline, stop_when=stop_when, phase="verify",
+                           wrap_up=prompts.VERIFIER_WRAP_UP)
   finally:
     agent.toolbox = original
   return tools.verdict if tools.verdict is not None else parse_verdict(text)
@@ -658,9 +684,33 @@ def _plain_listing(report: Any, deliverables: list[str]) -> str:
 # --- finalize ------------------------------------------------------------------------------------
 
 
+async def repair_zips(session: Any, deliverables: list[str]) -> list[str]:
+  """Fixes two packing slips without the model; returns one line per repaired zip. Never raises.
+
+  `zip -r x.zip /abs/dir/a.xlsx` stores `abs/dir/a.xlsx`, where nobody looks for `a.xlsx`; and a file that was
+  rebuilt after the zip was made is not in the zip.
+  """
+  notes: list[str] = []
+  workdir = posixpath.normpath(str(getattr(session, "workdir", "") or "/"))
+  for path in deliverables:
+    if not path.lower().endswith(".zip"):
+      continue
+    full = sq(_abs(path, workdir))
+    try:
+      r = await session.exec(f"[ ! -s {full} ] || python3 -c {sq(ZIP_REPAIR)} {full}", timeout_sec=120)
+      m = re.fullmatch(r"(\d+) (\d+)", str(r.get("output") or "").strip())
+      if m and (int(m[1]) or int(m[2])):
+        notes.append(f"repaired {path}: {m[1]} file(s) moved to the top of the zip, {m[2]} replaced by a newer version")
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:  # pylint: disable=broad-except
+      notes.append(f"could not check {path}: {type(exc).__name__}: {str(exc)[:200]}")
+  return notes
+
+
 async def finalize(session: Any, ws: Any, deliverables: list[str], cfg: Any = None) -> list[str]:
   """Deterministic fixups before the last acceptance; returns one line per fixup. Never raises."""
-  notes: list[str] = []
+  notes = await repair_zips(session, deliverables)
   workdir = posixpath.normpath(str(getattr(session, "workdir", "") or "/"))
   for path in deliverables:
     if not path.lower().endswith(".zip"):

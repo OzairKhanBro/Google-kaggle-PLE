@@ -58,6 +58,24 @@ Status key: [ ] todo, [~] in progress, [x] done
   - a zip without the files the instruction names was `ok`; it is now `partial` (checked on the 9 local zip tasks: no false names);
   - the model server filled the VM's system RAM and was killed once at 55 min (it recovered in under a minute); its caches are now bounded.
   - The model never put two tool calls in one reply, so parallel calls had no effect on this run.
+- [x] D1c second Colab run (2026-12-24 07:18): same task, model, context and GPU, harness commit 3961150, 60 min, 155 requests, 3.49M input tokens (84% cached), 26.6k output. **Score 0.0**, with all 4 named files delivered this time, but at the wrong place in the zip and mostly unfilled.
+
+  | model time | D1b | D1c |
+  |---|---|---|
+  | plan | 163 s, 10 calls | 279 s, 15 calls |
+  | build | 1,057 s, 34 calls | 1,835 s, 76 calls |
+  | history summaries | 1,032 s, 6 | 0 s, 0 |
+  | verify | 545 s, 23 calls | 782 s, 52 calls |
+
+  Fixes of D1b in this run: (1) plan not empty, but a status report instead of a plan, and no ledger rows: half fixed; (2) no summaries: works; (3) not exercised, the package existed at each verification; (4) extended by 600 s after a verification: works; (5) works, by indirect evidence: right after the check of a zip without `design_basis.md` the builder wrote that file, and the check replayed on that member list gives `partial` (harness messages are not in the trajectory); (6) limits confirmed in the Ollama log (`size limit: 2048 MiB`, `checkpoint n of 8`), RAM free 6.3 GB or more for 68 min, no restart: works.
+  New causes, fixed afterwards with tests, not yet run on a GPU:
+  - `zip -r` with absolute paths put every file under `filesystem/.../output/` instead of the root the instruction asks for, and the check compared base names only. This alone probably explains the 0;
+  - the register was filled in the extension but never zipped again. `verify.repair_zips` now repairs both without the model;
+  - the wrap-up message asked every role "what was delivered". The planner wrote a status report, and the verifier answered "nothing was delivered", which went to the builder as a gap. Each role now has its own wrap-up, and `R1 | hard | ...` lines of the plan become ledger rows;
+  - after each trim the builder read the same documents again (20 reads of 4 files in 10 min). A repeated read now says so and asks for a `note`;
+  - 4 of 6 workbook sheets held only a header row and were not reported; they are now a placeholder;
+  - the connection dropped at 07:50 and Colab refused reconnects (HTTP 429) for about 2 min, which cost the builder about 4 min. `colab_session.py` now clears the dead client first. The live test failed because the network was down, so this is unproven.
+  Open: 8 checkpoints instead of 32 keep the RAM safe, but after a trim the server reads the whole prompt again (11 times, 761 s, 26% of the model time). More checkpoints (170 MB each) or fewer trims need a GPU run to compare.
 
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.

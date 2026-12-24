@@ -42,6 +42,10 @@ TEXT_CALL_RE = re.compile(r"^\s*\[?(?:call|tool_call|tool call)\s*:\s*\w+\s*[{(]
 FAILED_RE = re.compile(r"\[exit code -?\d+\]|\[timed out\]")
 CUT_MESSAGE = ("[harness] Your last reply was {what}, so nothing was done with it. Continue from where you were: make the next "
                "tool call, in smaller steps if a file or script was too long, or give your final answer as text.")
+REPEAT_MESSAGE = ("\n[harness] This is read {n} of exactly this content. Older results are trimmed from the conversation, so reading "
+                  "again does not keep them: save the values you need from it now with `note` (notes are kept), then move on "
+                  "to the next step of the work.")
+SPILL_RE = re.compile(r"full output: \S+")  # differs between two identical reads
 WRAP_UP_MESSAGE = (
     "[time is nearly up: about {secs} s left. Stop using tools. Give your final answer now: "
     "what was delivered, where, and anything unfinished.]"
@@ -56,6 +60,7 @@ class Agent:
     self.steps = 0
     self._err_key: tuple[str, str] | None = None
     self._err_count = 0
+    self._reads: dict[int, int] = {}  # read_file result -> times this agent has seen it
 
   async def run(
       self,
@@ -69,9 +74,11 @@ class Agent:
       pause_when: Callable[[], bool] | None = None,
       pause_at: float | None = None,
       phase: str = "",
+      wrap_up: str = WRAP_UP_MESSAGE,
   ) -> str:
     """Runs the loop until the model answers without tools, `stop_when` fires
-    or the deadline forces a wrap-up. Returns the final assistant text."""
+    or the deadline forces a wrap-up (`wrap_up` says what this role's last answer is).
+    Returns the final assistant text."""
     history = self.history
     history.set_system(system)
     self.paused = False
@@ -96,7 +103,7 @@ class Agent:
         return last_text
       wrap = left < wrap_window
       if wrap and not wrapped:
-        history.append({"role": "user", "content": WRAP_UP_MESSAGE.format(secs=int(left))})
+        history.append({"role": "user", "content": wrap_up.format(secs=int(left))})
         wrapped = True
       await history.maybe_compact(self.llm)
       cut_at = turn_deadline if wrap else min(turn_deadline, deadline - 0.7 * wrap_window)
@@ -168,7 +175,13 @@ class Agent:
     stop = False
     limit = int(getattr(self.cfg, "error_breaker", 0) or 0)
     for call, result in zip(calls, results):
-      text = f"{result.text}\n[time left: {_minutes(deadline)}m]"
+      text = result.text
+      if call.name == "read_file":
+        same = hash(SPILL_RE.sub("", text))
+        self._reads[same] = self._reads.get(same, 0) + 1
+        if self._reads[same] > 1:
+          text += REPEAT_MESSAGE.format(n=self._reads[same])
+      text = f"{text}\n[time left: {_minutes(deadline)}m]"
       self.history.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": text})
       images.extend((result.images or [])[:MAX_BATCH_IMAGES - len(images)])
       if limit > 0:

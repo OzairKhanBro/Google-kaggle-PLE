@@ -36,7 +36,7 @@ SUMMARY_MAX_CHARS = 240_000  # transcript sent to the summariser
 SUMMARY_ITEM_CHARS = 3_000
 SUMMARY_CHARS_PER_TOKEN = 2.2  # numeric text; the summary call must fit where the history did not
 SUMMARY_OUTPUT_TOKENS = 6_000
-SHRUNK_MARK = "\n[... shrunk at compaction; {n} chars originally{where}]"
+SHRUNK_MARK = "\n[... shrunk at compaction; {n} chars originally{where}; use `note` for values you must keep]"
 SHRUNK_RE = re.compile(r"\[\.\.\. shrunk at compaction; [^\n]*\]$")
 SUMMARY_PROMPT = (
     "The conversation below is an engineering agent's transcript that no longer fits the "

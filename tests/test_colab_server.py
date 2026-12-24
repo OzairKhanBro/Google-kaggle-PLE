@@ -377,3 +377,16 @@ def test_model_server_memory_is_bounded(tmp_path, monkeypatch):
   srv._run_ollama(65536)
   used = int(seen["LLAMA_ARG_CACHE_RAM"]) + 170 * int(seen["LLAMA_ARG_CTX_CHECKPOINTS"])
   assert used < 4096 and seen["OLLAMA_CONTEXT_LENGTH"] == "65536"
+
+
+def test_the_forward_clears_a_dead_client_with_a_command(monkeypatch):
+  """`colab ssh --proxy-mode --colab-internal-mode cmd` ignores --force; only the form with a command clears old sessions."""
+  from tools import colab_session
+
+  seen = []
+  monkeypatch.setattr(colab_session, "key", lambda: "k")
+  monkeypatch.setattr(colab_session.subprocess, "run", lambda c, **kw: seen.append((c, kw)))
+  colab_session.clear_dead_client()
+  command, kw = seen[0]
+  assert command[1:4] == ["ssh", "-s", colab_session.NAME] and command[-3:] == ["--force", "--", "true"]
+  assert kw["timeout"] and "--force" not in " ".join(colab_session.forward_command())

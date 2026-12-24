@@ -139,6 +139,14 @@ You have one extension of about {minutes} minutes. Work only on these files: wri
 COST_LIMIT = """[harness] The cost budget for this task is used up. Start no new analysis: finish and check the deliverables with what you have, then reply with your full summary.
 """
 
+_TIME_UP = "[time is nearly up: about {secs} s left. Tools are off now. "
+PLANNER_WRAP_UP = _TIME_UP + """Reply with `plan.md` from what you have read so far; it is the only thing the builder gets from you, so write instructions for the builder, not a report on yourself.
+First, one line for each requirement and limit you know from the instruction and the sources, in exactly this form (hard = pass/fail):
+R1 | hard | requirement with its number and unit | file, page or clause
+Then, briefly: the approach, the quantities to compute, the source files still to read with their full paths, the exact deliverables, and the order of work.]"""
+VERIFIER_WRAP_UP = _TIME_UP + """Give your verdict from what you have checked: `PASS` or `GAPS` on the first line, then the numbered list of gaps (file, what is wrong, what would fix it). Name every hard constraint you could not check as a gap.]"""
+READER_WRAP_UP = _TIME_UP + "Answer the question from what you have read, with values, units and locations, and say which files you did not get to.]"
+
 READER = """You are a document reader for an engineering team. Answer one question from the files listed, reading them with your tools. Reply without a tool call, in at most 250 words: the facts that answer it, each with its value, unit and location (file, page or sheet, clause or cell), quoted exactly where the wording matters. Mention superseded or conflicting values you see. Say "not found" for anything the files do not contain; never guess.
 
 Files:

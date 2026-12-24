@@ -106,14 +106,21 @@ def _ph_xlsx(p: Path) -> str:
 
     wb = openpyxl.load_workbook(p, read_only=True)
     try:
+        bare = []
         for ws in wb.worksheets:
             filled = 0
             for row in ws.iter_rows(values_only=True):
                 cells = [c for c in row if c is not None and str(c).strip() and not _FILLER.fullmatch(str(c).strip())]
                 filled += bool(cells)
                 if filled > 1 or any(not isinstance(c, str) or c.startswith("=") for c in cells):
-                    return ""  # a second row, a number, a date or a formula: more than a header
-        return "every sheet is empty except a header row"
+                    break  # a second row, a number, a date or a formula: more than a header
+            else:
+                bare.append(ws.title)
+        if len(bare) == len(wb.worksheets):
+            return "every sheet is empty except a header row"
+        if len(bare) >= 2 and 2 * len(bare) >= len(wb.worksheets):
+            return f"{len(bare)} of {len(wb.worksheets)} sheets are empty except a header row: {', '.join(bare[:12])}"
+        return ""
     finally:
         wb.close()
 

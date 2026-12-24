@@ -275,7 +275,7 @@ class Toolbox:
     left = int(deadline - time.monotonic() - DEADLINE_MARGIN)
     return max(1, min(asked, MAX_TIMEOUT, max(left, 1)))
 
-  def _truncate(self, text: str) -> str:
+  def _truncate(self, text: str, hint: str = "") -> str:
     limit = int(getattr(self.cfg, "result_chars", 20000) or 20000)
     if len(text) <= limit:
       return text
@@ -284,7 +284,7 @@ class Toolbox:
     spill = os.path.join(self.out_dir, f"{self._spill_n}.txt")
     with open(spill, "w", encoding="utf-8", errors="replace") as fh:
       fh.write(text[:OUTPUT_BYTES // 4])
-    return middle_cut(text, limit, f"; full output: {spill} (harness-side; read with hpython)")
+    return middle_cut(text, limit, f"{hint}; full output: {spill} (harness-side; read with hpython)")
 
   def _path(self, path: Any) -> str:
     full = paths.resolve(str(path), self.session.workdir)
@@ -424,7 +424,7 @@ class Toolbox:
     hi = min(len(lines), int(end_line or len(lines)))
     body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(lo, hi + 1))
     head = f"{full} ({len(lines)} lines" + (f", showing {lo}-{hi}" if (lo, hi) != (1, len(lines)) else "") + ")\n"
-    return ToolResult(self._truncate(head + body))
+    return ToolResult(self._truncate(head + body, "; the same call cuts the same lines, so read them with start_line and end_line"))
 
   async def _structured(self, full: str) -> str:
     local, temp, note = await self._local_copy(full)

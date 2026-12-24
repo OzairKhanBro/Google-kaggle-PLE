@@ -426,7 +426,8 @@ class Orchestrator:
       agent = Agent(self.llm, self.toolbox, self.cfg, self.session, History(self.cfg))
       user = prompts.render(prompts.READER, question=task["question"], paths=prompts.bullet(paths))
       try:
-        text = await agent.run(self._system(), user, role="reader", effort="low", deadline=until, phase="read")
+        text = await agent.run(self._system(), user, role="reader", effort="low", deadline=until, phase="read",
+                               wrap_up=prompts.READER_WRAP_UP)
       except (taskbridge.Cancelled, asyncio.CancelledError):
         raise
       except Exception as exc:  # pylint: disable=broad-except
@@ -487,7 +488,10 @@ class Orchestrator:
         deliverables=prompts.bullet(self.state.deliverables), instruction=self.session.instruction)
     text = await agent.run(
         self._system(), user, role="ro", effort=self.cfg.effort_plan,
-        deadline=deadline, phase="plan")
+        deadline=deadline, phase="plan", wrap_up=prompts.PLANNER_WRAP_UP)
+    added = self.ledger.add_lines(text)
+    if added:
+      await self._log(f"ledger: {added} rows taken from the plan text")
     self.ledger.lock()
     self.state.plan = text or "(the planner produced no plan)"
     _write(os.path.join(self.cfg.out_dir, "plan.md"), self.state.plan)
@@ -576,6 +580,10 @@ class Orchestrator:
     self.st.builder_done = not self.builder.paused
     self._refresh(phase)
     if not self.builder.paused and not self.st.time_cut() and ({"ledger", "verify"} & self.enabled):
+      repair = _import("stamp.verify", "repair_zips")
+      if repair is not None and self.st.kind != "world":
+        for line in await repair(self.session, self.state.deliverables):
+          await self._log(line)
       self.st.acceptance = self.state.acceptance = await self._acceptance()
       await self._restore_broken()
 
@@ -745,7 +753,8 @@ class Orchestrator:
     fixups = _import("stamp.verify", "finalize")
     if fixups is not None and self.state.deliverables and self.st.kind != "world":
       try:
-        await fixups(self.session, self.ws, self.state.deliverables)
+        for line in await fixups(self.session, self.ws, self.state.deliverables) or []:
+          await self._log(f"finalize: {line}")
       except taskbridge.Cancelled:
         raise
       except Exception as exc:  # pylint: disable=broad-except

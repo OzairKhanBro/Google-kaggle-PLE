@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import os
 import time
 import zipfile
 from types import SimpleNamespace
@@ -11,9 +13,10 @@ from types import SimpleNamespace
 import pytest
 
 from stamp import orchestrator, taskbridge, verify
-from stamp.agent import Agent
+from stamp.agent import WRAP_UP_MESSAGE, Agent
 from stamp.config import Config
 from stamp.context import History
+from stamp.ledger import Ledger
 from stamp.llm import Reply, ToolCall, Usage
 from stamp.tools import Toolbox, ToolResult
 from tests.fakes import ExecSession, FakeSession
@@ -430,11 +433,13 @@ async def test_one_long_reply_cannot_leave_a_phase_without_a_result(tmp_path):
       if tool_choice != "none":
         await asyncio.sleep(max(0, deadline - time.monotonic()))
         raise CutOff()
+      self.asked = messages[-1]["content"]
       return say("# Plan\n1. deck gauge")
 
   llm = Slow()
   a = agent_for(tmp_path, llm, Slow2())
-  out = await a.run("s", "u", role="ro", effort="high", deadline=time.monotonic() + 9)
+  out = await a.run("s", "u", role="ro", effort="high", deadline=time.monotonic() + 9, wrap_up="write the plan, {secs} s")
+  assert llm.asked.startswith("write the plan, ")
   assert out.startswith("# Plan") and [c[0] for c in llm.seen] == ["auto", "none"]
   assert llm.seen[1][1:] == ("low", 6000)
 
@@ -519,3 +524,108 @@ async def test_a_tool_call_written_as_text_is_not_an_answer(tmp_path):
   a = agent_for(tmp_path, llm, Slow())
   assert await go(a) == "M = 156 kNm" and "written as text" in a.history.messages[3]["content"]
   assert await go(agent_for(tmp_path, Scripted(say("Call: the owner asked for 3 spans.")), Slow())) == "Call: the owner asked for 3 spans."
+
+
+async def test_wrap_up_asks_each_role_for_its_own_result(tmp_path, monkeypatch):
+  """Colab run 2026-12-24 07:18: the planner was asked what it had delivered and wrote a status report as the plan."""
+  asked, real = {}, Agent.run
+
+  async def run(self, *a, **kw):
+    asked[kw["phase"]] = kw.get("wrap_up", WRAP_UP_MESSAGE).format(secs=9)
+    return await real(self, *a, **kw)
+
+  monkeypatch.setattr(Agent, "run", run)
+  session, _, _, _, kw = make(tmp_path, [{"text": "R1 | hard | q <= 3000 psf | task.md\n\nCompute bearing first."},
+                                         {"text": "done"}, {"text": "PASS"}])
+  kw["verifier"] = verify.verifier
+  await orchestrator.run(session, **kw)
+  assert "plan.md" in asked["plan"] and "R1 | hard |" in asked["plan"]
+  assert "`PASS` or `GAPS`" in asked["verify"]
+  assert "what was delivered" in asked["build"] and "what was delivered" not in asked["plan"] + asked["verify"]
+  rows = json.loads((tmp_path / "out" / "ledger.json").read_text())
+  assert [(r["id"], r["hard"], r["requirement"]) for r in rows] == [("R1", True, "q <= 3000 psf")]
+
+
+def test_ledger_rows_from_a_plan_written_without_tools(tmp_path):
+  led = Ledger(str(tmp_path / "ledger.json"))
+  led.apply("add", id="R2", requirement="kept as recorded", hard=True)
+  text = ("## Constraints\nR1 | hard | Deflection <= L/240 | criteria.pdf p.3\n| R2 | soft | other | x |\n"
+          "- **R3** | soft | Report in ft\nR4 has no fields\n")
+  assert led.add_lines(text) == 2
+  rows = {r.id: r for r in led.rows}
+  assert rows["R1"].hard and rows["R1"].requirement == "Deflection <= L/240" and "criteria.pdf" in rows["R1"].source_text()
+  assert rows["R2"].requirement == "kept as recorded"
+  assert not rows["R3"].hard and rows["R1"].status == "open"
+  assert led.add_lines("no rows here") == 0
+
+
+async def test_a_repeated_read_tells_the_model_to_note_the_values(tmp_path):
+  """Colab run 2026-12-24 07:18: after each trim the builder read the same four files again, 20 reads in 10 minutes."""
+  session = FakeSession(workdir="/app")
+  session.files["/app/a.txt"] = "\n".join(f"load case {i} = {i} kN" for i in range(400)).encode()
+  session.files["/app/b.txt"] = b"other"
+  read = lambda name: call(("read_file", {"path": name}))  # noqa: E731
+  llm = Scripted(read("a.txt"), read("b.txt"), read("a.txt"), read("a.txt"))
+  cfg = Config(out_dir=str(tmp_path / "out"), ws_root=str(tmp_path / "ws"), result_chars=2000)
+  a = Agent(llm, Toolbox(session, cfg), cfg, session, History(cfg))
+  await go(a)
+  first, other, second, third = [m["content"] for m in a.history.messages if m["role"] == "tool"]
+  assert "start_line" in first and "[harness]" not in first + other
+  assert "read 2 of exactly this content" in second and "`note`" in second
+  assert "read 3 of exactly this content" in third
+
+
+def _run_locally(session):
+  import subprocess
+
+  def run(command):
+    r = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+    return {"exit_code": r.returncode, "output": r.stdout + r.stderr}
+
+  return session.on("[ ! -s ", run)
+
+
+async def test_zip_with_absolute_paths_and_a_stale_file_is_repaired(tmp_path):
+  """Colab run 2026-12-24 07:18: all four files sat under filesystem/.../output/ and the filled register was never re-zipped."""
+  out = (tmp_path / "output").resolve()
+  out.mkdir()
+  target, own = out / "submission.zip", str(out).strip("/")
+  (out / "register.csv").write_text("id\n")
+  (out / "notes.md").write_text("draft, not delivered")
+  with zipfile.ZipFile(target, "w") as z:
+    z.writestr(f"{own}/register.csv", "id\n")
+    z.writestr(f"{own}/design/basis.md", PROSE)
+    z.writestr("plan.dxf", "0")
+  made = target.stat().st_mtime
+  (out / "register.csv").write_text("id\nR1\n")
+  (out / "plan.dxf").write_text("older, so the zip's own version stays")
+  os.utime(out / "register.csv", (made + 5, made + 5))
+  os.utime(out / "plan.dxf", (made - 5, made - 5))
+  session = _run_locally(ExecSession(workdir=str(tmp_path)))
+  notes = await verify.repair_zips(session, [str(target), str(out / "other.txt")])
+  assert len(notes) == 1 and "2 file(s) moved" in notes[0] and "1 replaced" in notes[0]
+  with zipfile.ZipFile(target) as z:
+    assert {n: z.read(n).decode() for n in z.namelist()} == {
+        "register.csv": "id\nR1\n", "design/basis.md": PROSE, "plan.dxf": "0"}
+  before = target.read_bytes()
+  assert await verify.repair_zips(session, [str(target)]) == [] and target.read_bytes() == before
+  assert await verify.repair_zips(session, [str(out / "missing.zip")]) == []
+
+
+def test_a_workbook_with_mostly_header_only_sheets_is_a_placeholder(tmp_path):
+  import openpyxl
+  from toolkit.engcalc import selfcheck
+
+  def book(name, empty, full):
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for n in range(empty + full):
+      ws = wb.create_sheet(f"S{n}")
+      ws.append(["ID", "Load"])
+      if n >= empty:
+        ws.append(["F1", 12.5])
+    wb.save(tmp_path / name)
+    return selfcheck.placeholder(tmp_path / name)
+
+  assert "4 of 6 sheets" in book("a.xlsx", 4, 2) and "S0" in book("a.xlsx", 4, 2)
+  assert book("b.xlsx", 1, 1) == "" and book("c.xlsx", 2, 3) == ""

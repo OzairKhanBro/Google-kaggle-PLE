@@ -272,11 +272,11 @@ async def test_finalize_builds_missing_zip_from_output_dir(tmp_path):
   assert "'/app/output'" in built["cmd"] and "zipfile" in built["cmd"]
   assert session.final_message == "", "finalize does not touch the final message"
 
-  # an existing zip is left alone
+  # an existing zip is not rebuilt
   session2 = ExecSession(workdir="/app")
   session2.on("[ -s '/app/output/submission.zip' ]", lambda c: "present\n", anywhere=True)
   out = await verify.finalize(session2, None, ["/app/output/submission.zip"])
-  assert out == [] and not any("zipfile" in c for c in session2.execs)
+  assert out == [] and not any("os.walk" in c for c in session2.execs)
 
 
 # --- agent -----------------------------------------------------------------------------------------

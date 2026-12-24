@@ -32,6 +32,7 @@ from stamp.taskbridge import Cancelled
 
 CHECKS = CHECK_MODES
 RESULT_RE = re.compile(r"RESULT:\s*(met|violated|n/a)", re.I)
+LINE_RE = re.compile(r"^[ \t|*`-]*(R\d+)[ \t*`]*\|([^|\n]*)\|([^|\n]+)(?:\|([^|\n]*))?", re.M)  # a row written as text
 CHECK_TIMEOUT = 120
 CHECK_PARALLEL = 2  # the serve container has 2 CPUs
 PROTECTED = ("requirement", "kind", "hard", "source", "required", "unit")  # what a hard row demands
@@ -83,6 +84,18 @@ class Ledger:
     if action == "update":
       return self._update(row_id, kw)
     return f"error: unknown action {action!r}; use add|update|list"
+
+  def add_lines(self, text: str) -> int:
+    """Adds the `R1 | hard | requirement | source` lines of a plan written without tools; existing ids are kept."""
+    before = len(self.rows)
+    for m in LINE_RE.finditer(text or ""):
+      row_id, hard, requirement, source = (g.strip(" *`") for g in m.groups(default=""))
+      if self.get(row_id) is None and requirement:
+        self.rows.append(Requirement.from_dict({"id": row_id, "hard": hard.lower() == "hard", "requirement": requirement,
+                                                "source": source, "check": "manual"}))
+    if len(self.rows) > before:
+      self._changed()
+    return len(self.rows) - before
 
   def _update(self, row_id: str, kw: dict[str, Any]) -> str:
     row = self.get(row_id)

@@ -79,6 +79,18 @@ def forward_command() -> list[str]:
           "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "IdentitiesOnly=yes", "-i", str(key()), "root@colab-runtime"]
 
 
+def clear_dead_client() -> None:
+  """After a network drop Colab still counts our dead SSH client and refuses a new one (HTTP 429) for about 2 minutes.
+
+  `--force` does nothing in the proxy mode `forward_command` uses, but it works with a command.
+  """
+  try:
+    subprocess.run([shutil.which("colab") or "colab", "ssh", "-s", NAME, "-i", str(key()), "--force", "--", "true"],
+                   stdin=subprocess.DEVNULL, timeout=60)
+  except subprocess.TimeoutExpired:
+    print("clearing the dead connection timed out; retrying the forward anyway", flush=True)
+
+
 def forward() -> int:
   """Keeps the SSH forward up for as long as the session exists."""
   gone = 0
@@ -90,6 +102,8 @@ def forward() -> int:
     if gone >= 2:
       print("the Colab session is gone; stopping", flush=True)
       return 0
+    if not gone:
+      clear_dead_client()
     time.sleep(3)
 
 
