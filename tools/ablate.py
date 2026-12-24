@@ -150,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--context-window", type=int, default=0,
                   help="context of a self-hosted model, when it is smaller than the model's own (e.g. Ollama num_ctx)")
   ap.add_argument("--dry-run", action="store_true")
+  ap.add_argument("--build-only", action="store_true",
+                  help="build the harness image for exactly these settings and stop; the next run with them reuses it")
   a = ap.parse_args(argv)
   if a.trials < 1 or a.parallel < 1:
     ap.error("--trials and --parallel must be positive")
@@ -185,6 +187,9 @@ def main(argv: list[str] | None = None) -> int:
       print("# patched submission.yaml:\n" + patch_submission(sub.read_text(encoding="utf-8"), a.model, stamp_env))
       return 0
     status = 0
+    if a.build_only:
+      with patched_submission(sub, a.model, stamp_env):
+        return subprocess.run(["uv", "run", "python", "-m", "kit", "build", str(ROOT)], cwd=upstream).returncode
     with patched_submission(sub, a.model, stamp_env):
       for target, cmd in zip(outputs, cmds):
         rc = subprocess.run(cmd, cwd=upstream).returncode

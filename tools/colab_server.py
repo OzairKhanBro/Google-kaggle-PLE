@@ -56,7 +56,7 @@ class Settings:
   max_context: int = 131072
   idle_minutes: float = 25.0  # release the VM after this long without a request (0 = never)
   first_request_minutes: float = 45.0  # the same, before the first request (the Mac builds images first)
-  tunnel: str = "auto"  # auto | ngrok | cloudflare
+  tunnel: str = "auto"  # auto | ngrok | cloudflare | none (the Mac reaches the gateway over `colab ssh`)
   api_key: str = ""  # "" makes a new one for this session
   ngrok_token: str = ""
   drive_dir: str = ""  # copy the logs here on shutdown, e.g. /content/drive/MyDrive/stamp_logs
@@ -76,7 +76,7 @@ def candidates(vram_mib: int) -> list[str]:
 
 
 def contexts(s: Settings) -> list[int]:
-  sizes = {131072, 98304, 65536, 49152, s.max_context, s.min_context}
+  sizes = {131072, 98304, 65536, 49152, 32768, s.max_context, s.min_context}
   return sorted((c for c in sizes if s.min_context <= c <= s.max_context), reverse=True)
 
 
@@ -453,9 +453,9 @@ class Server:
     if not shutil.which("ollama"):
       self._retry("install zstd", "command -v zstd >/dev/null || (apt-get update -qq && apt-get install -y -qq zstd) >/dev/null 2>&1")
       self._retry("install Ollama", "curl -fsSL --retry 3 https://ollama.com/install.sh | sh >/dev/null 2>&1; command -v ollama >/dev/null")
-    if self.s.ngrok_token and self.s.tunnel != "cloudflare" and not shutil.which("ngrok"):
+    if self.s.ngrok_token and self.s.tunnel in ("auto", "ngrok") and not shutil.which("ngrok"):
       self._retry("install ngrok", f"curl -fsSL --retry 3 {NGROK_TGZ} | tar -xz -C /usr/local/bin ngrok")
-    if self.s.tunnel != "ngrok" and not shutil.which("cloudflared"):
+    if self.s.tunnel in ("auto", "cloudflare") and not shutil.which("cloudflared"):
       self._retry("install cloudflared", f"curl -fsSL --retry 3 -o /usr/local/bin/cloudflared {CLOUDFLARED} "
                                          "&& chmod +x /usr/local/bin/cloudflared")
     version = subprocess.run(["ollama", "--version"], capture_output=True, text=True).stdout.strip().splitlines()
@@ -720,7 +720,7 @@ class Server:
         elif n % 6 == 0 and not self.stats.active and not self._loaded():
           self.log("the model was unloaded; loading it again")
           self._load(self.model)
-        if n % 3 == 0:
+        if n % 3 == 0 and self.s.tunnel != "none":
           bad_tunnel = 0 if self._public_ok() else bad_tunnel + 1
           if bad_tunnel >= 2 or (self.tunnel is not None and self.tunnel.poll() is not None):
             self._recover_tunnel()

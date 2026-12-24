@@ -45,6 +45,21 @@ uv run python -m kit check ../.. --cancel-test
 
 ## Evaluation with the model on Colab
 
+### From the terminal (Google's `colab` CLI, no tunnel account needed)
+
+```sh
+uv tool install google-colab-cli && colab sessions        # once: install and log in
+.venv/bin/python tools/colab_session.py build --tasks roof-deck-design   # no GPU yet: harness and task images
+.venv/bin/python tools/colab_session.py up                 # T4, model, tests, connection (releases the GPU on failure)
+.venv/bin/python tools/colab_client.py run --tasks roof-deck-design
+.venv/bin/python tools/colab_client.py status              # at any time
+.venv/bin/python tools/colab_session.py down               # release the GPU
+```
+
+The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. Do not change repo files between `build` and `run`, or the image is built again while the GPU waits. The server releases the GPU after 20 idle minutes. Logs: `runs/local/colab/`.
+
+### From the notebook
+
 `tools/colab_ollama_server.ipynb` serves the model from a Colab GPU; Docker, the harness and the grader run on the Mac. The notebook is generated: edit `tools/colab_server.py` or `tools/build_colab_notebook.py`, then run `python tools/build_colab_notebook.py`.
 
 1. **Before using any GPU time**, on the Mac: `.venv/bin/python tools/colab_client.py prep --tasks roof-deck-design`. It checks Docker, the tools, `HF_TOKEN`, disk space and that the tasks are already downloaded.

@@ -147,6 +147,8 @@ def run(state: dict, a: argparse.Namespace, extra: list[str]) -> int:
     command = [sys.executable, str(ROOT / "tools" / "ablate.py"), "--config", a.config, "--tasks", ",".join(tasks),
                "--model", f"openai-compatible/{st['model']}", "--model-base-url", base, "--env", str(env_file),
                "--context-window", str(st["context"]), *extra]
+    if sys.platform == "darwin":
+      command = ["caffeinate", "-is", *command]  # a sleeping Mac would leave the GPU idle
     return subprocess.run(command, cwd=ROOT, env=shell).returncode
 
 
@@ -176,8 +178,8 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if prep([t.strip() for t in a.tasks.split(",") if t.strip()], a.env) else 1
   if a.what == "connect":
     state = {"url": a.url.rstrip("/").removesuffix("/v1"), "key": a.key}
-    if not state["url"].startswith("https://"):
-      ap.error("the address must start with https://")
+    if not state["url"].startswith(("https://", "http://localhost:")):
+      ap.error("the address must start with https:// (or be the http://localhost forward of colab_session.py)")
     st = check(state)
     STATE.touch(0o600)
     STATE.write_text(json.dumps(state), encoding="utf-8")
