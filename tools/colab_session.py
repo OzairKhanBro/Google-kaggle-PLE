@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import secrets
 import shutil
 import signal
@@ -28,7 +29,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tools import ablate, colab_client  # noqa: E402
-from tools.colab_server import http_json  # noqa: E402
+from tools.colab_server import Settings, http_json  # noqa: E402
 
 NAME = "stamp"
 PORT = 18080
@@ -72,7 +73,7 @@ def key() -> pathlib.Path:
 def forward_command() -> list[str]:
   # mode "cmd" only attaches to an existing session; plain proxy mode would create (and bill) a new one
   proxy = f"{shutil.which('colab')} ssh --proxy-mode --colab-internal-mode cmd -s {NAME} -i {key()}"
-  return ["ssh", "-N", "-T", "-L", f"127.0.0.1:{PORT}:127.0.0.1:8080", "-o", f"ProxyCommand={proxy}",
+  return ["ssh", "-N", "-T", "-L", f"127.0.0.1:{PORT}:127.0.0.1:{Settings().gateway_port}", "-o", f"ProxyCommand={proxy}",
           "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
           "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
           "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "IdentitiesOnly=yes", "-i", str(key()), "root@colab-runtime"]
@@ -119,8 +120,18 @@ def down() -> int:
   return code
 
 
-def build(tasks: list[str], config: str) -> int:
-  code = ablate.main(["--config", config, "--tasks", ",".join(tasks), "--model", f"openai-compatible/{MODEL}",
+def freeze(commit: str) -> None:
+  """Clones this repo at `commit`, so that later edits here neither change nor rebuild what is evaluated."""
+  entry = colab_client.ENTRY
+  shutil.rmtree(entry, ignore_errors=True)
+  subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(ROOT), str(entry)], check=True)
+  subprocess.run(["git", "checkout", "-q", "--detach", commit], cwd=entry, check=True)
+
+
+def build(tasks: list[str], config: str, commit: str) -> int:
+  freeze(commit)
+  colab_client.entry()  # refuses uncommitted harness changes
+  code = ablate.main(["--entry", str(colab_client.ENTRY), "--config", config, "--tasks", ",".join(tasks), "--model", f"openai-compatible/{MODEL}",
                       "--model-base-url", f"http://localhost:{PORT}/v1", "--context-window", str(CONTEXT), "--build-only"])
   for task in tasks:
     for folder in colab_client.TASKS_CACHE.glob(f"*/tasks/{task}/environment"):
@@ -149,7 +160,7 @@ def up(gpu: str) -> int:
                "--env", f"STAMP_CTX={CONTEXT}", "-f", str(boot)]
     with open(LOGS / "boot.log", "w") as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
       for line in p.stdout:
-        line = line.replace(session_key, "***")
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line).replace(session_key, "***")
         print(line, end="", flush=True)
         log.write(line)
         ready = ready or line.startswith("STAMP_SERVER_READY")
@@ -185,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
   p = sub.add_parser("build")
   p.add_argument("--tasks", default=colab_client.DEFAULT_TASKS)
   p.add_argument("--config", default="full")
+  p.add_argument("--commit", default="HEAD", help="harness commit to evaluate")
   p = sub.add_parser("up")
   p.add_argument("--gpu", default="T4")
   sub.add_parser("forward")
@@ -193,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
   if not shutil.which("colab"):
     raise SystemExit("The Colab CLI is missing: uv tool install google-colab-cli")
   if a.what == "build":
-    return build([t.strip() for t in a.tasks.split(",") if t.strip()], a.config)
+    return build([t.strip() for t in a.tasks.split(",") if t.strip()], a.config, a.commit)
   return {"up": lambda: up(a.gpu), "forward": forward, "down": down}[a.what]()
 
 

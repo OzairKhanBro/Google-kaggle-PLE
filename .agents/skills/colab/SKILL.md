@@ -92,4 +92,5 @@ The text above is Google's own (`colab skill`, CLI 0.8.1); refresh it after an u
 - Evaluation: use `tools/colab_session.py` (`build`, `up`, `down`) and `tools/colab_client.py` (`run`, `status`, `logs`), not raw `colab new`. They build images before a GPU is allocated and release it on failure or when idle. Steps are in `docs/runbook.md`.
 - Our session is named `stamp`. Sessions shown as `[?]` belong to the user's browser: never stop them, and never use `colab stop --all`.
 - Every `colab ... ssh --proxy-mode -s NAME` without `--colab-internal-mode cmd` creates a session when NAME does not exist.
-- Do not edit or commit repo files between `build` and `run`: the image is reused only for identical files.
+- `build` freezes the harness commit in `~/.cache/plebench/stamp-entry`; `run` evaluates that clone and refuses when the harness code has changed since. Tools and docs can be edited freely.
+- Port 8080 on the VM belongs to Colab.

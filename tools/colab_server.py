@@ -3,7 +3,7 @@
 Source of the module cell in `colab_ollama_server.ipynb` (rebuild it with
 `python tools/build_colab_notebook.py`). Standard library only.
 
-    harness / judge --https--> tunnel --> Gateway :8080 --> Ollama :11434 (loopback only)
+    harness / judge --https--> tunnel --> Gateway :18434 --> Ollama :11434 (loopback only)
 
 The gateway exists because each of these has silently burnt GPU hours:
 
@@ -62,7 +62,7 @@ class Settings:
   drive_dir: str = ""  # copy the logs here on shutdown, e.g. /content/drive/MyDrive/stamp_logs
   log_dir: str = "/content/stamp_logs"
   ollama_port: int = 11434
-  gateway_port: int = 8080
+  gateway_port: int = 18434  # Colab's own services hold 8080
 
 
 def candidates(vram_mib: int) -> list[str]:
@@ -473,6 +473,12 @@ class Server:
 
   def start(self) -> None:
     """Finds the best model and the largest context that fit entirely on the GPU, then tests them."""
+    if self.gateway is None:  # before the download: a port clash must not cost GPU minutes
+      try:
+        self.gateway = Gateway(self)
+      except OSError as exc:
+        raise Failure(f"Port {self.s.gateway_port} is taken ({exc}); set another gateway_port.") from None
+      threading.Thread(target=self.gateway.serve_forever, daemon=True).start()
     names = [self.s.model] if self.s.model != "auto" else candidates(self.vram_mib)
     for name in names:
       self._run_ollama(4096)
@@ -482,9 +488,6 @@ class Server:
       self.log(f"{name} does not fit this GPU with {self.s.min_context} tokens of context")
     else:
       raise Failure(f"None of {names} fits. Use MODEL = 'auto', a larger GPU, or a smaller MIN_CONTEXT (not below 32768).")
-    if self.gateway is None:
-      self.gateway = Gateway(self)
-      threading.Thread(target=self.gateway.serve_forever, daemon=True).start()
     self._test(f"http://127.0.0.1:{self.s.gateway_port}")
     self.log(f"READY locally: {self.model}, {self.context} tokens of context, reads ~{self.prompt_tok_s:.0f} tokens/s")
 

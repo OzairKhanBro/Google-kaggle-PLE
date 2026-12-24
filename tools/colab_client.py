@@ -27,9 +27,21 @@ from tools import ablate  # noqa: E402
 from tools.colab_server import http_json  # noqa: E402
 
 STATE = ROOT / ".colab.json"
+ENTRY = pathlib.Path.home() / ".cache" / "plebench" / "stamp-entry"  # frozen clone made by `colab_session.py build`
+HARNESS = ("stamp", "toolkit", "serve.py", "harness.py", "install.sh", "requirements.txt", "submission.yaml")
 TASKS_CACHE = pathlib.Path.home() / ".cache" / "plebench" / "tasks"
 DEFAULT_TASKS = "roof-deck-design"  # graded by code, so the small model is not also the judge
 MIN_CONTEXT = 32768
+
+
+def entry() -> pathlib.Path:
+  """The frozen clone when it holds the current harness code, else this repo."""
+  if not (ENTRY / "submission.yaml").is_file():
+    return ROOT
+  commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ENTRY, capture_output=True, text=True).stdout.strip()
+  if subprocess.run(["git", "diff", "--quiet", commit, "--", *HARNESS], cwd=ROOT, capture_output=True).returncode:
+    raise SystemExit("The harness changed since the image was built. Run `tools/colab_session.py build` again (needs no GPU).")
+  return ENTRY
 
 
 def load() -> dict:
@@ -127,6 +139,7 @@ def show(st: dict) -> None:
 
 def run(state: dict, a: argparse.Namespace, extra: list[str]) -> int:
   tasks = [t.strip() for t in a.tasks.split(",") if t.strip()]
+  source = entry()
   if not prep(tasks, a.env):
     return 1
   st = check(state)
@@ -146,7 +159,7 @@ def run(state: dict, a: argparse.Namespace, extra: list[str]) -> int:
     env_file.write_text("".join(f"{k}={v}\n" for k, v in env.items()), encoding="utf-8")
     command = [sys.executable, str(ROOT / "tools" / "ablate.py"), "--config", a.config, "--tasks", ",".join(tasks),
                "--model", f"openai-compatible/{st['model']}", "--model-base-url", base, "--env", str(env_file),
-               "--context-window", str(st["context"]), *extra]
+               "--context-window", str(st["context"]), "--entry", str(source), *extra]
     if sys.platform == "darwin":
       command = ["caffeinate", "-is", *command]  # a sleeping Mac would leave the GPU idle
     return subprocess.run(command, cwd=ROOT, env=shell).returncode

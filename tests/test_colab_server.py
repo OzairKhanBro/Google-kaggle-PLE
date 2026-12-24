@@ -313,6 +313,7 @@ def test_client_run_passes_the_real_context_and_only_the_session_key(server, mon
   monkeypatch.setenv("GEMINI_API_KEY", "cloudkey")
   monkeypatch.setattr(colab_client, "load", lambda: {"url": server.base, "key": server.key})
   monkeypatch.setattr(colab_client, "prep", lambda tasks, env: True)
+  monkeypatch.setattr(colab_client, "ENTRY", tmp_path / "none")
   monkeypatch.setattr(colab_client, "check", lambda state: colab_client.get(state, "/status"))
   monkeypatch.setattr(colab_client.subprocess, "run", fake_run)
   assert colab_client.main(["run", "--tasks", "a,b", "--env", str(env), "--max-total-sec", "1800"]) == 0
@@ -339,3 +340,13 @@ def test_shell_settings_win_over_the_env_file(tmp_path, monkeypatch):
   monkeypatch.delenv("HF_TOKEN", raising=False)
   env = ablate.run_env(tmp_path / ".env")
   assert env["JUDGE_MODEL"] == "shell" and env["HF_TOKEN"] == "file"
+
+
+def test_a_port_clash_fails_before_the_download(tmp_path, monkeypatch):
+  with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+    srv = Server(Settings(log_dir=str(tmp_path), gateway_port=s.getsockname()[1]))
+    monkeypatch.setattr(srv, "_run_ollama", lambda size: pytest.fail("started Ollama first"))
+    with pytest.raises(colab_server.Failure, match="is taken"):
+      srv.start()

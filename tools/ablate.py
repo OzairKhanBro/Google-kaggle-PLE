@@ -124,9 +124,10 @@ def run_name(config: str, model: str, stamp: str) -> str:
   return re.sub(r"[^A-Za-z0-9._-]+", "-", name)
 
 
-def build_command(tasks: str, parallel: int, env_file: str, out: pathlib.Path, base_url: str = "") -> list[str]:
+def build_command(tasks: str, parallel: int, env_file: str, out: pathlib.Path, base_url: str = "",
+                  entry: pathlib.Path = ROOT) -> list[str]:
   """Returns the eval/run.py command (run with cwd upstream/ple)."""
-  cmd = ["uv", "run", "python", "eval/run.py", str(ROOT), "--trials", str(parallel),
+  cmd = ["uv", "run", "python", "eval/run.py", str(entry), "--trials", str(parallel),
          "--attempts", "1", "--no-export", "--env-file", env_file, "--out", str(out)]
   if tasks:
     cmd += ["--tasks", tasks]
@@ -150,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--context-window", type=int, default=0,
                   help="context of a self-hosted model, when it is smaller than the model's own (e.g. Ollama num_ctx)")
   ap.add_argument("--dry-run", action="store_true")
+  ap.add_argument("--entry", type=pathlib.Path, default=ROOT, help="submission directory to run (a frozen clone of this repo)")
   ap.add_argument("--build-only", action="store_true",
                   help="build the harness image for exactly these settings and stop; the next run with them reuses it")
   a = ap.parse_args(argv)
@@ -168,19 +170,20 @@ def main(argv: list[str] | None = None) -> int:
     stamp_env["STAMP_CONTEXT_WINDOW"] = str(a.context_window)
   stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
   out = (a.out if a.out.is_absolute() else pathlib.Path.cwd() / a.out).resolve() / run_name(a.config, a.model, stamp)
-  if out.is_relative_to(ROOT):
+  entry = a.entry.resolve()
+  if out.is_relative_to(ROOT) or out.is_relative_to(entry):
     ap.error("--out must be outside the submission directory")
   if ":" in str(out):
     ap.error("--out cannot contain a colon because Harbor mounts it with Docker")
   upstream = ROOT / "upstream" / "ple"
-  sub = ROOT / "submission.yaml"
+  sub = entry / "submission.yaml"
 
   with tempfile.TemporaryDirectory() as tmp:
     env_file = pathlib.Path(tmp) / "run.env"
     env_file.write_text("".join(f"{k}={v}\n" for k, v in env.items()), encoding="utf-8")
     env_file.chmod(0o600)
     outputs = [out] if a.trials == 1 else [out.with_name(f"{out.name}-r{i}") for i in range(1, a.trials + 1)]
-    cmds = [build_command(a.tasks, a.parallel, str(env_file), target, a.model_base_url) for target in outputs]
+    cmds = [build_command(a.tasks, a.parallel, str(env_file), target, a.model_base_url, entry) for target in outputs]
     if a.dry_run:
       print(f"cd {upstream}\n" + "\n".join(" ".join(cmd) for cmd in cmds)
             + f"\n# --env-file names: {', '.join(sorted(env))}")
@@ -189,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     if a.build_only:
       with patched_submission(sub, a.model, stamp_env):
-        return subprocess.run(["uv", "run", "python", "-m", "kit", "build", str(ROOT)], cwd=upstream).returncode
+        return subprocess.run(["uv", "run", "python", "-m", "kit", "build", str(entry)], cwd=upstream).returncode
     with patched_submission(sub, a.model, stamp_env):
       for target, cmd in zip(outputs, cmds):
         rc = subprocess.run(cmd, cwd=upstream).returncode

@@ -56,7 +56,7 @@ uv tool install google-colab-cli && colab sessions        # once: install and lo
 .venv/bin/python tools/colab_session.py down               # release the GPU
 ```
 
-The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. Do not change repo files between `build` and `run`, or the image is built again while the GPU waits. The server releases the GPU after 20 idle minutes. Logs: `runs/local/colab/`.
+The server stays on the VM's loopback; a supervised SSH forward over the CLI's bridge makes it `http://localhost:18080`, which the evaluator accepts. `build` freezes the current commit in `~/.cache/plebench/stamp-entry` and `run` evaluates that copy; after a harness change, commit and `build` again. The server releases the GPU after 20 idle minutes. Logs: `runs/local/colab/`.
 
 ### From the notebook
 
