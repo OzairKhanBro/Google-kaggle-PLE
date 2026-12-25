@@ -101,6 +101,8 @@ Status key: [ ] todo, [~] in progress, [x] done
   - 2 build replies ran into the limit of 6,144 tokens (796 s). The text of the first stayed in the conversation, the second left nothing. The thinking of such a reply is now quoted back when the server returns it; whether Ollama does is not shown.
   Open: the package looks complete but is mostly empty of results. `CalcSummary`, `Diaphragm` and `Drifts` hold only zeros, `BOM` round guesses, the drawing 4 entities. Fixed afterwards with a test: two or more result sheets of zeros now count as unfinished and go back to the builder, which is told to calculate and never to invent a value; the check catches this run's workbook. Not yet run with the model.
 
+- [x] D1g Kaggle run (2026-12-25 09:02 PKT): `roof-deck-design`, same model and GPU, harness commit 9240705, 56.7 min, 1.00M input tokens (753k cached), 34k output, about 1.08 GPU hours with the session start. **Score 0.043** (D1f: 0.014; one run each). Seen during the run: the plan was not empty (1.6 KB plan with rows R1, R2, ..., 9 KB ledger), one build reply ran into the 6,144-token limit. Exported into `artifacts/` with `kit artifacts --from`. The artifacts come from the self-hosted `openai-compatible/gemma4:12b-it-qat`; Kaggle's Evaluation page allows this (with `model_api` switched before committing and model and judge disclosed), `upstream/ple/docs/rules.md` says artifacts must come from the declared model: unresolved conflict.
+
 ## Phase 3 — eval infra, experiments, writeup, submission
 - [x] C1 local env. OrbStack, Ollama, Harbor 0.20.0, setup script and runbook are ready. Hugging Face access returns HTTP 200. Local Gemma judge settings are in the ignored `.env`.
 - [x] C2 ablate/cost/inventory tools  - [x] C3 classifier + figures
