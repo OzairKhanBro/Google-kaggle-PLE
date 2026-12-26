@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-26T08:10:47Z",
+  "created": "2026-12-26T08:34:20Z",
   "harness": {
     "name": "stamp",
     "model_api": "openai-compatible/gemma4:12b-it-qat",
@@ -298,16 +298,30 @@
       "skipped": []
     },
     "heat-rejection-life-cycle-cost": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "stamp-full-gemma4-12b-it-qat-20261226-120555",
       "trial": "heat-rejection-life-cycle-cost__RgBs6UU",
       "ended": "ok",
       "reward": 0.0,
       "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip": "df8239a8c0bb314043c11bec00dfb7b1e0860a67"
       },
       "final_message": "12ccee611b13454fc9b5e7138c210bc41c4fb609",
+      "deleted": [],
+      "skipped": []
+    },
+    "lv-cable-sizing": {
+      "run": "stamp-full-gemma4-12b-it-qat-20261226-123637",
+      "trial": "lv-cable-sizing__ngFMnEY",
+      "ended": "ok",
+      "reward": 0.081039,
+      "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/electrical__lv_cable_sizing__blind/output/submission.zip": "f84a7b61a68782cf52ea4a66ee4fee881ba85c72"
+      },
+      "final_message": "0c7ac00e7d61882f7b9be870bd4ff17e26dfd819",
       "deleted": [],
       "skipped": []
     }
