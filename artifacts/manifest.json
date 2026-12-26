@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-26T06:55:11Z",
+  "created": "2026-12-26T07:06:12Z",
   "harness": {
     "name": "stamp",
     "model_api": "openai-compatible/gemma4:12b-it-qat",
@@ -256,16 +256,30 @@
       "skipped": []
     },
     "frame-extension-method": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "stamp-full-gemma4-12b-it-qat-20261226-105642",
       "trial": "frame-extension-method__6GNsnt9",
       "ended": "ok",
       "reward": 0.0,
       "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/field_eng__constructability_4d__blind/output/submission.zip": "1183282de16dae3bfd8b9b97e7a5266f832fc1c9"
       },
       "final_message": "11d9b39bcb441d595ba5dd27dc0e281c26dd5bc1",
+      "deleted": [],
+      "skipped": []
+    },
+    "mv-conveyance-study": {
+      "run": "stamp-full-gemma4-12b-it-qat-20261226-105746",
+      "trial": "mv-conveyance-study__RPi7C5b",
+      "ended": "ok",
+      "reward": 0.064896,
+      "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip": "f6c65170171923f9ecc8ae90001b1ad5bb9598fc"
+      },
+      "final_message": "e4f66c76e325685aac82417e1b1caa3be26fe9e7",
       "deleted": [],
       "skipped": []
     }
