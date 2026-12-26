@@ -201,3 +201,17 @@ async def test_a_session_without_internet_fails_at_once_and_says_why():
   with pytest.raises(RuntimeError, match="phone-verified"):
     await kaggle_session.boot(Offline(), "key")
   assert Offline.ran == [kaggle_session.ONLINE], "nothing was started"
+
+
+def test_a_second_server_leaves_the_first_ones_model_running(monkeypatch, tmp_path):
+  from tools import colab_server
+  ran = []
+
+  def fake_run(command, **_):
+    ran.append(command)
+    raise OSError("stop here")
+
+  monkeypatch.setattr(colab_server.subprocess, "run", fake_run)
+  monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+  assert colab_server.Server.gpu() == {}
+  assert ran[-1][:3] == ["nvidia-smi", "-i", "1"]

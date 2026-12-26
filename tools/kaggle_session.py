@@ -41,6 +41,7 @@ SESSION = LOGS / "session.json"  # id of a session that `up` started, so that `d
 NOTEBOOK, ACCELERATOR = "stamp-eval", "NvidiaTeslaT4"  # Kaggle's name for "GPU T4 x2"
 SERVER = ROOT / "tools" / "colab_server.py"
 HOME = "/tmp/stamp_server"  # on the VM
+STATE2 = LOGS / "state2.json"  # the Mac side of the server on the second GPU (`up --gpus 2`)
 START_MINUTES = 20
 SESSION_MINUTES = 15  # Kaggle may queue a GPU session
 
@@ -50,7 +51,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stamp_server
 srv = stamp_server.Server(stamp_server.Settings(
     model=os.environ["STAMP_MODEL"], min_context=int(os.environ["STAMP_CTX"]), max_context=int(os.environ["STAMP_CTX"]),
-    tunnel="none", api_key=os.environ["STAMP_KEY"], first_request_minutes=20, idle_minutes=12,
+    tunnel="none", api_key=os.environ["STAMP_KEY"],
+    gateway_port=int(os.environ.get("STAMP_GATEWAY", "18434")), ollama_port=int(os.environ.get("STAMP_OLLAMA", "11434")), first_request_minutes=20, idle_minutes=12,
     log_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")))
 srv.preflight()
 srv.install()
@@ -81,7 +83,7 @@ print("ONLINE" if subprocess.run(["curl", "-sSfL", "-m", "20", "--retry", "2", "
 
 STOP = """
 import subprocess
-for what in ({home!r} + "/boot.py", "ollama"): subprocess.run(["pkill", "-f", what])
+for what in ({home!r}, "ollama"): subprocess.run(["pkill", "-f", what])
 print("stopped")
 """
 
@@ -184,20 +186,26 @@ async def with_kernel(url: str, work):
       pass
 
 
-async def boot(j: jupyter_link.Jupyter, key: str) -> None:
+async def boot(j: jupyter_link.Jupyter, key: str, gpu: int = 0, gpus: int = 1) -> None:
   """Starts the model server and shows its log until it is ready."""
   if "ONLINE" not in await j.run(ONLINE, 90):
     raise RuntimeError("the session has no internet, which the model server needs. Kaggle gives internet (and a GPU) only to "
                        "phone-verified accounts: kaggle.com > Settings > Phone verification")
   env = {"STAMP_KEY": key, "STAMP_MODEL": colab_session.MODEL, "STAMP_CTX": str(colab_session.CONTEXT)}
+  home, log_name = HOME, "boot.log"
+  if gpus > 1:
+    env["STAMP_KEEP_OTHERS"] = "1"  # a restart must not kill the other server's model
+  if gpu:
+    home, log_name = f"{HOME}{gpu + 1}", f"boot{gpu + 1}.log"
+    env.update(CUDA_VISIBLE_DEVICES=str(gpu), STAMP_GATEWAY=str(Settings().gateway_port + gpu), STAMP_OLLAMA=str(Settings().ollama_port + gpu))
   files = {"stamp_server.py": packed(SERVER.read_text(encoding="utf-8")), "boot.py": packed(BOOT)}
-  pid = int((await j.run(LAUNCH.format(home=HOME, files=files, env=env))).split()[-1])
+  pid = int((await j.run(LAUNCH.format(home=home, files=files, env=env))).split()[-1])
   shown, until = 0, time.monotonic() + START_MINUTES * 60
-  with open(LOGS / "boot.log", "w", encoding="utf-8") as log:
+  with open(LOGS / log_name, "w", encoding="utf-8") as log:
     while time.monotonic() < until:
       # a finished child stays a zombie until it is waited for
       out = await j.run(f"import os\ntry: os.waitpid({pid}, os.WNOHANG); os.kill({pid}, 0); print('UP')\n"
-                        f"except OSError: print('GONE')\nprint(open({HOME + '/boot.log'!r}, errors='replace').read()[-200000:])")
+                        f"except OSError: print('GONE')\nprint(open({home + '/boot.log'!r}, errors='replace').read()[-200000:])")
       state, _, text = out.partition("\n")
       lines = re.sub(r"\x1b\[[0-9;]*m", "", text).replace(key, "***").splitlines()
       for line in lines[shown:]:
@@ -212,7 +220,32 @@ async def boot(j: jupyter_link.Jupyter, key: str) -> None:
   raise RuntimeError(f"the server was not ready after {START_MINUTES} minutes")
 
 
-def up(url_file: pathlib.Path | None, accelerator: str = ACCELERATOR) -> int:
+def connect(key: str, gpu: int = 0) -> None:
+  """Forwards the server of one GPU to its own local port and tests it."""
+  port = colab_session.PORT + gpu
+  colab_session.spawn(f"link{gpu + 1}" if gpu else "link",
+                      [sys.executable, str(ROOT / "tools" / "jupyter_link.py"), str(URL), str(port),
+                       str(Settings().gateway_port + gpu)])
+  address = f"http://localhost:{port}"
+  for _ in range(20):
+    try:
+      if http_json(f"{address}/health", timeout=5)[1].get("ok"):
+        break
+    except OSError:
+      pass
+    time.sleep(3)
+  else:
+    raise RuntimeError(f"no connection to the server; see {colab_session.LOGS / 'link.log'}")
+  state = colab_client.STATE
+  colab_client.STATE = STATE2 if gpu else state
+  try:
+    if colab_client.main(["connect", address, key]):
+      raise RuntimeError("the connection test failed")
+  finally:
+    colab_client.STATE = state
+
+
+def up(url_file: pathlib.Path | None, accelerator: str = ACCELERATOR, gpus: int = 1) -> int:
   LOGS.mkdir(parents=True, exist_ok=True)
   if SESSION.is_file():
     raise SystemExit("A session started earlier may still be running. Use it, or run `down` first.")
@@ -233,21 +266,9 @@ def up(url_file: pathlib.Path | None, accelerator: str = ACCELERATOR) -> int:
       session, operation = kaggle.create(accelerator)
       private(SESSION, str(session))  # before anything else can fail
       private(URL, kaggle.address(operation))
-    asyncio.run(with_kernel(URL.read_text(encoding="utf-8"), lambda j: boot(j, key)))
-    colab_session.spawn("link", [sys.executable, str(ROOT / "tools" / "jupyter_link.py"), str(URL), str(colab_session.PORT),
-                                 str(Settings().gateway_port)])
-    address = f"http://localhost:{colab_session.PORT}"
-    for _ in range(20):
-      try:
-        if http_json(f"{address}/health", timeout=5)[1].get("ok"):
-          break
-      except OSError:
-        pass
-      time.sleep(3)
-    else:
-      raise RuntimeError(f"no connection to the server; see {colab_session.LOGS / 'link.log'}")
-    if colab_client.main(["connect", address, key]):
-      raise RuntimeError("the connection test failed")
+    for gpu in range(gpus):  # one after the other: the first also installs and downloads
+      asyncio.run(with_kernel(URL.read_text(encoding="utf-8"), lambda j, gpu=gpu: boot(j, key, gpu, gpus)))
+      connect(key, gpu)
   except (Exception, KeyboardInterrupt, SystemExit) as exc:
     print(f"\nFAILED: {exc}\nStopping the server.", flush=True)
     down()
@@ -266,6 +287,7 @@ def down() -> int:
       code = 1
   colab_session.stop_helpers()
   colab_client.STATE.unlink(missing_ok=True)
+  STATE2.unlink(missing_ok=True)
   if SESSION.is_file():
     try:
       Kaggle().cancel(int(SESSION.read_text(encoding="utf-8")))
@@ -284,9 +306,15 @@ def save_logs(folder: pathlib.Path) -> None:
   folder.mkdir(parents=True, exist_ok=True)
 
   async def fetch(j: jupyter_link.Jupyter) -> None:
-    for name in ("requests.jsonl", "events.log", "ollama.log"):
-      text = await j.run(f"import base64, zlib\nprint(base64.b64encode(zlib.compress(open({HOME + '/logs/' + name!r}, 'rb').read())).decode())")
-      (folder / name).write_bytes(zlib.decompress(base64.b64decode(text)))
+    for home, prefix in ((HOME, ""), (HOME + "2", "gpu2-")):
+      for name in ("requests.jsonl", "events.log", "ollama.log"):
+        try:
+          text = await j.run(f"import base64, zlib\nprint(base64.b64encode(zlib.compress(open({home + '/logs/' + name!r}, 'rb').read())).decode())")
+        except jupyter_link.LinkError:
+          if not prefix:
+            raise
+          return  # there was no second server
+        (folder / (prefix + name)).write_bytes(zlib.decompress(base64.b64decode(text)))
 
   try:
     asyncio.run(with_kernel(URL.read_text(encoding="utf-8"), fetch))
@@ -299,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   sub = ap.add_subparsers(dest="what", required=True)
   p = sub.add_parser("up")
+  p.add_argument("--gpus", type=int, choices=(1, 2), default=1, help="a model server per GPU of the session")
   p.add_argument("--url-file", type=pathlib.Path, help='use a session you started in the browser: file with its "VS Code Compatible URL"')
   p = sub.add_parser("eval", help="further options as for `colab_client.py run`")
   p.add_argument("--stop-after", type=float, metavar="MIN", help="end the run early (no score)")
@@ -309,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
   if a.what == "eval":
     return colab_session.evaluate(extra, a.stop_after, save=lambda: save_logs(LOGS / time.strftime("server-%Y%m%d-%H%M%S")),
                                   release=down, tries=2)
-  return up(a.url_file) if a.what == "up" else down()
+  return up(a.url_file, gpus=a.gpus) if a.what == "up" else down()
 
 
 if __name__ == "__main__":

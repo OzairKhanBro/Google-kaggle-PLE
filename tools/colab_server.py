@@ -453,8 +453,10 @@ class Server:
 
   @staticmethod
   def gpu() -> dict:
+    """The GPU this server runs on: two servers may share a machine, one per GPU."""
     try:
-      out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu",
+      own = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0] or "0"
+      out = subprocess.run(["nvidia-smi", "-i", own, "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu",
                             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=15).stdout
       name, total, used, util, temp = [x.strip() for x in out.splitlines()[0].split(",")]
       return {"name": name, "total_mib": int(total), "used_mib": int(used), "util": int(util), "temp": int(temp)}
@@ -517,8 +519,10 @@ class Server:
     self.log(f"READY locally: {self.model}, {self.context} tokens of context, reads ~{self.prompt_tok_s:.0f} tokens/s")
 
   def _run_ollama(self, context: int) -> None:
-    subprocess.run(["pkill", "-f", "ollama serve"], check=False)
+    if not os.environ.get("STAMP_KEEP_OTHERS"):  # set for a second server beside another one
+      subprocess.run(["pkill", "-f", "ollama serve"], check=False)
     if self.ollama is not None:
+      self.ollama.terminate()
       try:
         self.ollama.wait(20)
       except subprocess.TimeoutExpired:

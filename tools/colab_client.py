@@ -26,8 +26,8 @@ sys.path.insert(0, str(ROOT))
 from tools import ablate  # noqa: E402
 from tools.colab_server import http_json  # noqa: E402
 
-STATE = ROOT / ".colab.json"
-ENTRY = pathlib.Path.home() / ".cache" / "plebench" / "stamp-entry"  # frozen clone made by `colab_session.py build`
+STATE = pathlib.Path(os.environ.get("STAMP_STATE") or ROOT / ".colab.json")
+ENTRY = pathlib.Path(os.environ.get("STAMP_ENTRY") or pathlib.Path.home() / ".cache" / "plebench" / "stamp-entry")  # frozen clone made by `colab_session.py build`
 HARNESS = ("stamp", "toolkit", "serve.py", "harness.py", "install.sh", "requirements.txt", "submission.yaml")
 TASKS_CACHE = pathlib.Path.home() / ".cache" / "plebench" / "tasks"
 DEFAULT_TASKS = "roof-deck-design"  # graded by code, so the small model is not also the judge

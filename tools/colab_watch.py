@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 os.chdir(ROOT); sys.path.insert(0, str(ROOT))
 from tools.colab_server import http_json
 DONE = sys.argv[1]
-st = json.load(open(".colab.json")); auth = {"Authorization": "Bearer " + st["key"]}
+st = json.load(open(os.environ.get("STAMP_STATE") or ".colab.json")); auth = {"Authorization": "Bearer " + st["key"]}
 def say(*a): print(time.strftime("%H:%M"), *a, flush=True)
 def sh(*c):
     r = subprocess.run(c, capture_output=True, text=True, timeout=60); return r.stdout if r.returncode == 0 else ""
