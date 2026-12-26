@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-25T12:03:35Z",
+  "created": "2026-12-26T06:55:11Z",
   "harness": {
     "name": "stamp",
     "model_api": "openai-compatible/gemma4:12b-it-qat",
@@ -242,16 +242,30 @@
       "skipped": []
     },
     "seismic-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "stamp-full-gemma4-12b-it-qat-20261225-144652",
       "trial": "seismic-diaphragm-shear__VsURnqd",
       "ended": "ok",
       "reward": 0.10084,
       "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "c8b924253a6c5963a688dac9de6653b89e3801b6"
       },
       "final_message": "588411323929a46a0b6ecd2377455ab80f056db5",
+      "deleted": [],
+      "skipped": []
+    },
+    "frame-extension-method": {
+      "run": "stamp-full-gemma4-12b-it-qat-20261226-105642",
+      "trial": "frame-extension-method__6GNsnt9",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/field_eng__constructability_4d__blind/output/submission.zip": "1183282de16dae3bfd8b9b97e7a5266f832fc1c9"
+      },
+      "final_message": "11d9b39bcb441d595ba5dd27dc0e281c26dd5bc1",
       "deleted": [],
       "skipped": []
     }
