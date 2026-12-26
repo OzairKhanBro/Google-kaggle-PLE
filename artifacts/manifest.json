@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-26T07:36:44Z",
+  "created": "2026-12-26T08:10:47Z",
   "harness": {
     "name": "stamp",
     "model_api": "openai-compatible/gemma4:12b-it-qat",
@@ -284,16 +284,30 @@
       "skipped": []
     },
     "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "stamp-full-gemma4-12b-it-qat-20261226-115447",
       "trial": "wind-diaphragm-shear__V2efYiT",
       "ended": "ok",
       "reward": 0.0,
       "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "30e1955c0c32853a6adf4f1b59c484337c73074f"
       },
       "final_message": "2e656147b6b79b7da266d121db4c8ef5992bca15",
+      "deleted": [],
+      "skipped": []
+    },
+    "heat-rejection-life-cycle-cost": {
+      "run": "stamp-full-gemma4-12b-it-qat-20261226-120555",
+      "trial": "heat-rejection-life-cycle-cost__RgBs6UU",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "723c1c0a1ff4fbf697f7b9816eb960ffe36e8b0d4b142525c9f142e508a54da3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/output/submission.zip": "df8239a8c0bb314043c11bec00dfb7b1e0860a67"
+      },
+      "final_message": "12ccee611b13454fc9b5e7138c210bc41c4fb609",
       "deleted": [],
       "skipped": []
     }
